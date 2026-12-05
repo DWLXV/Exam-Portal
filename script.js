@@ -1623,6 +1623,10 @@ function App() {
     const [openedFromConfirm, setOpenedFromConfirm] = useState(false);
     const [uatSection, setUatSection] = useState(null);
     const [submissionDate, setSubmissionDate] = useState(null);
+    const [feedbackMode, setFeedbackMode] = useState('after_finishing');
+    const [pendingStartExam, setPendingStartExam] = useState(null);
+    const [checkedQuestions, setCheckedQuestions] = useState({});
+    const [selfMarkDecided, setSelfMarkDecided] = useState({});
 
     // Auth & User Profile State
     const [currentUser, setCurrentUser] = useState(null);
@@ -1992,11 +1996,15 @@ function App() {
                 timeLeft,
                 currentIndex,
                 uatSection,
-                timerStatus
+                timerStatus,
+                feedbackMode,
+                checkedQuestions,
+                manualOverrides,
+                selfMarkDecided
             };
             localStorage.setItem('exam_in_progress', JSON.stringify(activeSession));
         }
-    }, [currentView, activeExam, answers, timeLeft, currentIndex, uatSection, timerStatus]);
+    }, [currentView, activeExam, answers, timeLeft, currentIndex, uatSection, timerStatus, feedbackMode, checkedQuestions, manualOverrides, selfMarkDecided]);
 
     useEffect(() => {
         if (currentView === 'self_marking' && selfMarkQueue.length > 0) {
@@ -2022,6 +2030,10 @@ function App() {
                         setCurrentIndex(sessionData.currentIndex || 0);
                         setUatSection(sessionData.uatSection || null);
                         setTimerStatus(sessionData.timerStatus || 'running');
+                        setFeedbackMode(sessionData.feedbackMode || 'after_finishing');
+                        setCheckedQuestions(sessionData.checkedQuestions || {});
+                        setManualOverrides(sessionData.manualOverrides || {});
+                        setSelfMarkDecided(sessionData.selfMarkDecided || {});
                         setCurrentView('exam');
                     }
                 } catch (e) {
@@ -2078,7 +2090,11 @@ function App() {
                         }
                         const validOption = question.options.some(o => o.id === selectedVal);
                         if (validOption) {
+                            if (feedbackMode === 'right_away' && checkedQuestions[question.id]) return;
                             setAnswers(prev => ({ ...prev, [question.id]: selectedVal }));
+                            if (feedbackMode === 'right_away') {
+                                setCheckedQuestions(prev => ({ ...prev, [question.id]: true }));
+                            }
                         }
                     }
                 }
@@ -2087,7 +2103,7 @@ function App() {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [currentView, activeExam, currentIndex, uatSection]);
+    }, [currentView, activeExam, currentIndex, uatSection, feedbackMode, checkedQuestions]);
 
     const handleUpdateBlock = (index, field, value, sectionType = 'default') => {
         let targetBlocks = examBlocks;
@@ -2371,8 +2387,8 @@ function App() {
         }
         return arr;
     };
-
-    const handleSelectExam = (exam) => {
+const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
+    
         let shuffledQuestions = [...(exam.questions || [])];
         const shouldShuffle = exam.shuffleQuestions !== false;
         if (shouldShuffle) {
@@ -2397,6 +2413,10 @@ function App() {
         });
 
         setActiveExam({ ...exam, questions: shuffledQuestions });
+        setFeedbackMode(chosenMode);
+        setCheckedQuestions({});
+        setSelfMarkDecided({});
+        setPendingStartExam(null);
         setManualOverrides({});
         if (exam.type === 'UAT') {
             setUatSection('english');
@@ -2434,7 +2454,24 @@ function App() {
 
     const handleOptionSelect = (questionId, optionId) => {
         if (currentView === 'results') return;
-        setAnswers({ ...answers, [questionId]: optionId });
+        if (feedbackMode === 'right_away' && checkedQuestions[questionId]) return;
+        setAnswers(prev => ({ ...prev, [questionId]: optionId }));
+        if (feedbackMode === 'right_away') {
+            setCheckedQuestions(prev => ({ ...prev, [questionId]: true }));
+        }
+    };
+
+    const handleCheckAnswer = (q) => {
+        setCheckedQuestions(prev => ({ ...prev, [q.id]: true }));
+        if (q.type === 'fill_blank' || q.type === 'short_answer') {
+            const isAccurate = getQuestionEarnedScore(q, answers[q.id], {}) === 1;
+            setManualOverrides(prev => ({ ...prev, [q.id]: isAccurate }));
+        }
+    };
+
+    const handleRightAwaySelfMark = (qId, isRight) => {
+        setManualOverrides(prev => ({ ...prev, [qId]: isRight }));
+        setSelfMarkDecided(prev => ({ ...prev, [qId]: true }));
     };
 
     const toggleFlag = (questionId) => setFlagged({ ...flagged, [questionId]: !flagged[questionId] });
@@ -2598,6 +2635,9 @@ function App() {
         const autoWrongOverrides = {};
         (activeExam?.questions || []).forEach((q, idx) => {
             if (q.type === 'short_answer' || q.type === 'fill_blank') {
+                if (feedbackMode === 'right_away' && (selfMarkDecided[q.id] || checkedQuestions[q.id])) {
+                    return;
+                }
                 const ans = answers[q.id];
                 const hasAnswer = typeof ans === 'string' ? ans.trim().length > 0 : Boolean(ans);
                 if (!hasAnswer) {
@@ -2777,6 +2817,8 @@ function App() {
         setFlagged({});
         setFlagReasons({});
         setManualOverrides({});
+        setCheckedQuestions({});
+        setSelfMarkDecided({});
         setSelfMarkQueue([]);
         setSelfMarkPos(0);
         setConfirmingGrade(false);
@@ -2883,6 +2925,9 @@ function App() {
         setFlagged({});
         setFlagReasons({});
         setManualOverrides({});
+        setFeedbackMode('after_finishing');
+        setCheckedQuestions({});
+        setSelfMarkDecided({});
         setSelfMarkQueue([]);
         setSelfMarkPos(0);
         setConfirmingGrade(false);
@@ -3743,13 +3788,55 @@ function App() {
                                                 <svg className="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                                 {exam.durationMinutes} mins • {exam.questions?.length || 0} Qs
                                             </div>
-                                            <button onClick={() => handleSelectExam(exam)} className="px-3.5 py-1 bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold rounded-md transition-colors shadow-sm cursor-pointer">
+                                            <button onClick={() => setPendingStartExam(exam)} className="px-3.5 py-1 bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold rounded-md transition-colors shadow-sm cursor-pointer">
                                                 Start Exam
                                             </button>
                                         </div>
                                     </div>
                                 );
                             })}
+                        </div>
+                    )}
+
+                    {/* Choose Feedback Mode Modal */}
+                    {pendingStartExam && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-60 p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full space-y-4">
+                                <div>
+                                    <h3 className="text-lg font-bold text-gray-900">Choose Answer Mode</h3>
+                                    <p className="text-xs text-gray-500 mt-1 truncate">{pendingStartExam.title}</p>
+                                </div>
+
+                                <div className="space-y-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSelectExam(pendingStartExam, 'right_away')}
+                                        className="w-full text-left p-4 rounded-xl border-2 border-blue-200 bg-blue-50/60 hover:bg-blue-50 hover:border-blue-400 transition-all cursor-pointer"
+                                    >
+                                        <div className="font-bold text-sm text-blue-900">Right Away</div>
+                                        <div className="text-xs text-blue-700 mt-0.5">See answers and live score immediately as you answer each question.</div>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSelectExam(pendingStartExam, 'after_finishing')}
+                                        className="w-full text-left p-4 rounded-xl border-2 border-gray-200 bg-gray-50/60 hover:bg-gray-100 hover:border-gray-300 transition-all cursor-pointer"
+                                    >
+                                        <div className="font-bold text-sm text-gray-900">After Finishing</div>
+                                        <div className="text-xs text-gray-600 mt-0.5">Complete the full exam first and view all answers and results at the end.</div>
+                                    </button>
+                                </div>
+
+                                <div className="flex justify-end pt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setPendingStartExam(null)}
+                                        className="px-4 py-2 text-xs font-semibold text-gray-600 hover:text-gray-900 bg-gray-100 hover:bg-gray-200 rounded-lg cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     )}
 
@@ -4572,8 +4659,18 @@ function App() {
 
     const isSelfMarking = currentView === 'self_marking';
     const isSubmitted = currentView === 'results';
+    const isRightAway = feedbackMode === 'right_away';
     const isExamLocked = isSelfMarking || isSubmitted;
     const question = activeExam.questions[currentIndex] || activeExam.questions[0];
+    const isQuestionRevealed = isSubmitted || (isRightAway && Boolean(checkedQuestions[question.id]));
+
+    const liveTotalPossible = activeExam?.questions ? getTotalPossibleScore(activeExam) : 0;
+    const liveRightAwayScore = (isRightAway && activeExam?.questions)
+        ? activeExam.questions.reduce((sum, q) => (
+            checkedQuestions[q.id] ? sum + getQuestionEarnedScore(q, answers[q.id], manualOverrides) : sum
+        ), 0)
+        : 0;
+    const liveRightAwayPct = liveTotalPossible > 0 ? Math.round((liveRightAwayScore / liveTotalPossible) * 100) : 0;
 
     const renderQuestionButton = (q, idx) => {
         const isAnswered = !!answers[q.id];
@@ -4581,8 +4678,8 @@ function App() {
         const isActive = currentIndex === idx;
         let bgClass = "bg-white text-gray-600 border-gray-300 hover:bg-gray-50";
 
-        if (isSubmitted) {
-            if (!answers[q.id]) bgClass = "bg-gray-100 text-gray-500 border-gray-300";
+        if (isSubmitted || (isRightAway && checkedQuestions[q.id])) {
+            if (!answers[q.id] && !(isRightAway && checkedQuestions[q.id])) bgClass = "bg-gray-100 text-gray-500 border-gray-300";
             else if (isQuestionCorrect(q)) bgClass = "bg-green-100 text-green-800 border-green-400";
             else bgClass = "bg-red-100 text-red-800 border-red-400";
         } else if (isAnswered) bgClass = "bg-blue-100 text-blue-800 border-blue-300";
@@ -4847,11 +4944,19 @@ function App() {
                                                 : activeExam.questions.slice(55).filter(q => answers[q.id]).length}
                                         </span> / {uatSection === 'english' ? 55 : Math.max(0, activeExam.questions.length - 55)}
                                     </div>
-                                ) : (
+                               ) : (
                                     <div className="text-sm text-gray-600 mb-1">
                                         Answered: <span className="font-bold">{Object.keys(answers).length}</span> / {activeExam.questions.length}
                                     </div>
                                 )}
+
+                                {isRightAway && (
+                                    <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg text-center">
+                                        <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Result</div>
+                                        <div className="text-2xl font-extrabold text-blue-600">{liveRightAwayPct}%</div>
+                                        <div className="text-sm font-bold text-gray-800 mt-0.5">{liveRightAwayScore} / {liveTotalPossible}</div>
+                                    </div>
+                                )} 
 
                                 {activeExam.type === 'UAT' && uatSection === 'english' ? (
                                     <button type="button" onClick={handleSubmitRequest} className="w-full px-4 py-3 bg-green-600 text-white font-medium rounded-lg hover:bg-green-700 transition-colors shadow-sm cursor-pointer">
@@ -4878,8 +4983,13 @@ function App() {
                                         </div>
                                     </>
                                 ) : (
-                                    <div className={`text-4xl font-extrabold ${scoreColorClass}`}>
-                                        {displayScoreText}
+                                    <div>
+                                        <div className={`text-4xl font-extrabold ${scoreColorClass}`}>
+                                            {displayScoreText}
+                                        </div>
+                                        <div className="text-sm font-bold text-gray-700 mt-1">
+                                            {score} / {totalPossible}
+                                        </div>
                                     </div>
                                 )}
                                 <div className="flex flex-col gap-2 mt-1">
@@ -4928,16 +5038,16 @@ function App() {
                                         const isSelected = answers[question.id] === option.id;
                                         const isCorrect = option.id === question.correctAnswer;
                                         let labelClass = "flex items-start p-3 border rounded-lg transition-colors w-full " +
-                                            (isSubmitted ? (isCorrect ? "bg-green-50 border-green-300 cursor-pointer" : (isSelected ? "bg-red-50 border-red-300 cursor-pointer" : "bg-gray-50 border-gray-200 opacity-60 cursor-not-allowed"))
+                                            (isQuestionRevealed ? (isCorrect ? "bg-green-50 border-green-300 cursor-pointer" : (isSelected ? "bg-red-50 border-red-300 cursor-pointer" : "bg-gray-50 border-gray-200 opacity-60 cursor-not-allowed"))
                                                 : isSelfMarking ? (isSelected ? "bg-blue-50/70 border-blue-200 cursor-default" : "bg-gray-50 border-gray-200 opacity-65 cursor-default")
                                                 : (isSelected ? "bg-blue-50 border-blue-300 cursor-pointer" : "bg-white border-gray-200 hover:bg-gray-50 cursor-pointer"));
 
                                         return (
                                             <label key={option.id} className={labelClass}>
                                                 <div className="flex items-center h-6 mt-0.5 shrink-0">
-                                                    <input type="radio" checked={isSelected} onChange={() => handleOptionSelect(question.id, option.id)} disabled={isExamLocked} className="w-5 h-5 text-blue-600 bg-white border-gray-300 cursor-pointer" />
+                                                    <input type="radio" checked={isSelected} onChange={() => handleOptionSelect(question.id, option.id)} disabled={isExamLocked || isQuestionRevealed} className="w-5 h-5 text-blue-600 bg-white border-gray-300 cursor-pointer" />
                                                 </div>
-                                                <span className={`ml-3 text-base mt-0.5 w-full ${isSubmitted ? (isCorrect ? "text-green-800 font-medium" : (isSelected ? "text-red-800 font-medium" : "text-gray-700")) : "text-gray-700"}`}>
+                                                <span className={`ml-3 text-base mt-0.5 w-full ${isQuestionRevealed ? (isCorrect ? "text-green-800 font-medium" : (isSelected ? "text-red-800 font-medium" : "text-gray-700")) : "text-gray-700"}`}>
                                                     <span className="font-semibold mr-1">{option.id}.</span> <MathText text={option.text} />
                                                 </span>
                                             </label>
@@ -4950,7 +5060,7 @@ function App() {
                                                 const isSelected = answers[question.id] === val;
                                                 const isCorrect = val === question.correctAnswer;
                                                 let btnStyle = "flex items-center justify-center gap-3 p-4 rounded-xl border-2 font-bold text-base transition-all cursor-pointer shadow-sm ";
-                                                if (isSubmitted) {
+                                                if (isQuestionRevealed) {
                                                     if (isCorrect) btnStyle += "bg-green-50 border-green-300 text-green-900";
                                                     else if (isSelected) btnStyle += "bg-red-50 border-red-300 text-red-900";
                                                     else btnStyle += "bg-gray-50 border-gray-200 text-gray-400 opacity-60 cursor-not-allowed";
@@ -4963,7 +5073,7 @@ function App() {
                                                     <button
                                                         key={val}
                                                         type="button"
-                                                        disabled={isSubmitted}
+                                                        disabled={isExamLocked || isQuestionRevealed}
                                                         onClick={() => handleOptionSelect(question.id, val)}
                                                         className={btnStyle}
                                                     >
@@ -4983,14 +5093,14 @@ function App() {
                                             <label className="block text-xs font-bold text-gray-600 uppercase tracking-wide">Type answer for the blank space:</label>
                                             <input
                                                 type="text"
-                                                disabled={isExamLocked}
-                                                readOnly={isExamLocked}
+                                                disabled={isExamLocked || isQuestionRevealed}
+                                                readOnly={isExamLocked || isQuestionRevealed}
                                                 value={answers[question.id] || ''}
                                                 onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
                                                 placeholder="Type your answer here..."
-                                                className={`w-full border-2 rounded-lg p-3 text-base outline-none font-semibold text-gray-900 shadow-sm ${isExamLocked ? 'border-gray-200 bg-gray-100/80 text-gray-700 cursor-default' : 'border-blue-300 focus:border-blue-600 bg-white'}`}
+                                                className={`w-full border-2 rounded-lg p-3 text-base outline-none font-semibold text-gray-900 shadow-sm ${(isExamLocked || isQuestionRevealed) ? 'border-gray-200 bg-gray-100/80 text-gray-700 cursor-default' : 'border-blue-300 focus:border-blue-600 bg-white'}`}
                                             />
-                                            {isSubmitted && (
+                                            {isQuestionRevealed && (
                                                 <div className="text-sm font-semibold mt-2">
                                                     <span className="text-gray-600">Your Answer: </span>
                                                     <span className={isQuestionCorrect(question) ? 'text-green-700 font-bold' : 'text-red-600 font-bold'}>
@@ -5004,13 +5114,13 @@ function App() {
                                     {question.type === 'short_answer' && (
                                         <div className="space-y-3">
                                             <textarea
-                                                disabled={isExamLocked}
-                                                readOnly={isExamLocked}
+                                                disabled={isExamLocked || isQuestionRevealed}
+                                                readOnly={isExamLocked || isQuestionRevealed}
                                                 rows={Math.max(2, Math.min(14, String(answers[question.id] || '').split('\n').length + Math.ceil(String(answers[question.id] || '').length / 68)))}
                                                 value={answers[question.id] || ''}
                                                 onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
                                                 placeholder="Type your answer or explanation here..."
-                                                className={`w-full border-2 rounded-lg p-3 text-base outline-none font-medium text-gray-800 shadow-sm resize-none overflow-hidden ${isExamLocked ? 'border-gray-200 bg-gray-100/80 text-gray-700 cursor-default' : 'border-gray-300 focus:border-blue-500 bg-white'}`}
+                                                className={`w-full border-2 rounded-lg p-3 text-base outline-none font-medium text-gray-800 shadow-sm resize-none overflow-hidden ${(isExamLocked || isQuestionRevealed) ? 'border-gray-200 bg-gray-100/80 text-gray-700 cursor-default' : 'border-gray-300 focus:border-blue-500 bg-white'}`}
                                             ></textarea>
                                         </div>
                                     )}
@@ -5020,11 +5130,44 @@ function App() {
                                             question={question}
                                             answer={answers[question.id]}
                                             onAnswerChange={(newAns) => setAnswers({ ...answers, [question.id]: newAns })}
-                                            isSubmitted={isSubmitted}
+                                            isSubmitted={isQuestionRevealed}
                                         />
                                     )}
 
-                                    {!isExamLocked && answers[question.id] && (
+                                    {isRightAway && !isSubmitted && !checkedQuestions[question.id] && (question.type === 'fill_blank' || question.type === 'short_answer' || question.type === 'matching') && (
+                                        <div className="pt-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCheckAnswer(question)}
+                                                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
+                                            >
+                                                Check Answer
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {isRightAway && !isSubmitted && checkedQuestions[question.id] && (question.type === 'fill_blank' || question.type === 'short_answer') && !selfMarkDecided[question.id] && (
+                                        <div className="flex items-center gap-3 pt-2 flex-wrap">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRightAwaySelfMark(question.id, true)}
+                                                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-[0_0_18px_rgba(16,185,129,0.8)] hover:shadow-[0_0_24px_rgba(16,185,129,1)] ring-2 ring-emerald-400/60 transition-all cursor-pointer"
+                                            >
+                                                <span>✓</span>
+                                                <span>Mark Correct</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRightAwaySelfMark(question.id, false)}
+                                                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-[0_0_18px_rgba(244,63,94,0.8)] hover:shadow-[0_0_24px_rgba(244,63,94,1)] ring-2 ring-rose-400/60 transition-all cursor-pointer"
+                                            >
+                                                <span>✕</span>
+                                                <span>Mark Incorrect</span>
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {!isExamLocked && !isQuestionRevealed && answers[question.id] && (
                                         <button
                                             onClick={() => {
                                                 const newAnswers = { ...answers };
@@ -5235,7 +5378,7 @@ function App() {
                                         );
                                     })()}
 
-                                    {isSubmitted && (() => {
+                                    {isQuestionRevealed && (() => {
                                         const containerBgClass = isQuestionCorrect(question)
                                             ? "bg-emerald-50/60 border-emerald-200"
                                             : "bg-rose-50/60 border-rose-200";
