@@ -60,9 +60,22 @@ service cloud.firestore {
         (resource.data.sharedWith is list && request.auth.uid in resource.data.sharedWith)
       );
       allow create: if isAuthenticated() && (
-        request.resource.data.ownerId == request.auth.uid || isAdmin()
+        isAdmin() || (
+          request.resource.data.ownerId == request.auth.uid &&
+          request.resource.data.isUniversal != true &&
+          request.resource.data.sharedFromAdmin != true &&
+          !(request.resource.data.examCategory in ['official', 'practice'])
+        )
       );
-      allow update, delete: if isAuthenticated() && (
+      allow update: if isAuthenticated() && (
+        isAdmin() || (
+          resource.data.ownerId == request.auth.uid &&
+          request.resource.data.isUniversal != true &&
+          request.resource.data.sharedFromAdmin != true &&
+          !(request.resource.data.examCategory in ['official', 'practice'])
+        )
+      );
+      allow delete: if isAuthenticated() && (
         resource.data.ownerId == request.auth.uid || isAdmin()
       );
     }
