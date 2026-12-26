@@ -1646,9 +1646,16 @@ function App() {
         return Array.isArray(exam.questions) && exam.questions.length > 0;
     };
 
+    const isOfficialExam = (exam) => {
+        const isAdminPool = exam.isUniversal || exam.collectionSource === 'exams' || exam.visibility === 'universal';
+        return isAdminPool && exam.examCategory === 'official';
+    };
+
     const isPracticeFromAdmin = (exam) => {
-        if (exam.isUniversal || exam.collectionSource === 'exams') return false;
-        if (exam.ownerId === currentUser?.uid) return false;
+        const isAdminPool = exam.isUniversal || exam.collectionSource === 'exams' || exam.visibility === 'universal';
+        if (isAdminPool) {
+            return exam.examCategory !== 'official';
+        }
         return exam.ownerId === ADMIN_UID || exam.sharedFromAdmin === true;
     };
 
@@ -1662,8 +1669,8 @@ function App() {
     const [selectedShareUsers, setSelectedShareUsers] = useState([]);
     const [isSavingShare, setIsSavingShare] = useState(false);
 
-    // Add Exam Modal: destination ('universal' | 'userExam') & visibility ('private' | 'public')
-    const [examDestination, setExamDestination] = useState('universal');
+    // Add Exam Modal: destination ('official' | 'practice' | 'userExam') & visibility ('private' | 'public')
+    const [examDestination, setExamDestination] = useState('practice');
     const [examVisibility, setExamVisibility] = useState('private');
 
     // Admin Console states
@@ -1739,6 +1746,22 @@ function App() {
     const [showExportModal, setShowExportModal] = useState(false);
     const [exportSelectedIds, setExportSelectedIds] = useState(new Set());
     const [copySuccess, setCopySuccess] = useState(false);
+    const [showSettingsModal, setShowSettingsModal] = useState(false);
+    const [hardMode, setHardMode] = useState(() => localStorage.getItem('portal_hard_mode') === 'true');
+    const [darkMode, setDarkMode] = useState(() => localStorage.getItem('portal_theme') === 'dark');
+
+    useEffect(() => {
+        localStorage.setItem('portal_hard_mode', String(hardMode));
+    }, [hardMode]);
+
+    useEffect(() => {
+        localStorage.setItem('portal_theme', darkMode ? 'dark' : 'light');
+        if (darkMode) {
+            document.body.classList.add('dark-mode');
+        } else {
+            document.body.classList.remove('dark-mode');
+        }
+    }, [darkMode]);
 
     // Admin authorization check
     const isAdmin = Boolean(
@@ -2216,8 +2239,9 @@ function App() {
             calculatedDurationMinutes = Math.max(1, Math.round(totalSecs / 60));
         }
 
-        const isSavingAsUniversal = isAdmin && examDestination === 'universal';
+        const isSavingAsUniversal = isAdmin && (examDestination === 'official' || examDestination === 'practice');
         const targetCollection = isSavingAsUniversal ? 'exams' : 'userExams';
+        const savedCategory = isSavingAsUniversal ? examDestination : 'personal';
 
         const newExamObj = {
             id: generatedId,
@@ -2233,6 +2257,7 @@ function App() {
             ownerDisplayName: userProfile ? (userProfile.displayName || userProfile.username) : 'Admin',
             isUniversal: isSavingAsUniversal,
             visibility: isSavingAsUniversal ? 'universal' : examVisibility,
+            examCategory: savedCategory,
             sharedWith: [],
             sharedWithUsernames: [],
             collectionSource: targetCollection
@@ -3073,6 +3098,51 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
         }
     };
 
+    const handleSetExamCategory = async (exam, nextCategory) => {
+        if (!isAdmin || !exam) return;
+        const targetLabel = nextCategory === 'official' ? 'Official Exams' : 'Practice Exams';
+        if (!window.confirm(`Move "${exam.title}" to ${targetLabel}?`)) return;
+
+        try {
+            const isFromUserExams = exam.collectionSource === 'userExams';
+            const updatedExamData = {
+                ...exam,
+                isUniversal: true,
+                visibility: 'universal',
+                collectionSource: 'exams',
+                examCategory: nextCategory,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            };
+
+            if (isFromUserExams) {
+                await db.collection('exams').doc(exam.id).set(updatedExamData);
+                await db.collection('userExams').doc(exam.id).delete();
+            } else {
+                await db.collection('exams').doc(exam.id).set({
+                    examCategory: nextCategory,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+            }
+
+            setExams(prev => prev.map(e => e.id === exam.id ? {
+                ...e,
+                isUniversal: true,
+                visibility: 'universal',
+                collectionSource: 'exams',
+                examCategory: nextCategory
+            } : e));
+
+            if (currentUser) {
+                try {
+                    sessionStorage.removeItem(`cached_exams_${currentUser.uid}`);
+                } catch (e) { /* ignore storage errors */ }
+            }
+        } catch (err) {
+            console.error("Error moving exam category:", err);
+            alert("Failed to move exam: " + err.message);
+        }
+    };
+
     const handleToggleQualifyExam = async (exam, nextQualifiedState) => {
         if (!isAdmin || !exam) return;
 
@@ -3257,7 +3327,7 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
             return exam.ownerId === selectedAdminUserFilter;
         }
         if (dashboardTab === 'official') {
-            return exam.isUniversal || exam.collectionSource === 'exams' || exam.visibility === 'universal';
+            return isOfficialExam(exam);
         }
         if (dashboardTab === 'practice') {
             return isPracticeFromAdmin(exam);
@@ -3276,7 +3346,7 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
         if (dashboardTab === 'shared') {
             return Array.isArray(exam.sharedWith) && exam.sharedWith.includes(currentUser?.uid) && exam.ownerId !== currentUser?.uid;
         }
-        return exam.isUniversal || exam.collectionSource === 'exams' || exam.visibility === 'universal';
+        return isOfficialExam(exam);
     });
 
     const filteredExams = tabFilteredExams.filter(exam => {
@@ -3297,7 +3367,9 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
             };
         }
 
-        const baseClass = "font-bold inline-block px-2 py-0.5 rounded-md text-[10px] border relative z-10 text-center min-w-[90px]";
+        const greenThreshold = hardMode ? 95 : 85;
+        const yellowThreshold = hardMode ? 90 : 75;
+        const baseClass = "grade-badge-pill font-bold inline-block px-2 py-0.5 rounded-md text-[10px] border relative z-10 text-center min-w-[90px]";
 
         if (scorePct === 100) {
             return {
@@ -3306,14 +3378,14 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                 label: `100%`,
                 gradient: `linear-gradient(to right, #facc15 ${scorePct}%, #fefce8 ${scorePct}%)`
             };
-        } else if (scorePct >= 95) {
+        } else if (scorePct >= greenThreshold) {
             return {
                 cardBg: "bg-emerald-50/80 border-emerald-300 hover:border-emerald-400 shadow-sm",
                 badgeClass: `text-emerald-900 border-emerald-400 ${baseClass}`,
                 label: `${scorePct}%`,
                 gradient: `linear-gradient(to right, #6ee7b7 ${scorePct}%, #ecfdf5 ${scorePct}%)`
             };
-        } else if (scorePct >= 90) {
+        } else if (scorePct >= yellowThreshold) {
             return {
                 cardBg: "bg-amber-50/80 border-amber-300 hover:border-amber-400 shadow-sm",
                 badgeClass: `text-amber-900 border-amber-400 ${baseClass}`,
@@ -3338,7 +3410,7 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
     ).length;
 
     const tabCounts = {
-        official: exams.filter(e => e.isUniversal || e.collectionSource === 'exams' || e.visibility === 'universal').length,
+        official: exams.filter(e => isOfficialExam(e)).length,
         practice: exams.filter(e => isPracticeFromAdmin(e)).length,
         my_exams: exams.filter(e => e.ownerId === currentUser?.uid).length,
         public: exams.filter(e => e.visibility === 'public' && e.ownerId !== currentUser?.uid && isExamQualified(e)).length,
@@ -3419,7 +3491,7 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
 
                             <button
                                 onClick={() => {
-                                    setExamDestination(isAdmin ? 'universal' : 'userExam');
+                                    setExamDestination(isAdmin ? 'practice' : 'userExam');
                                     setExamVisibility('private');
                                     setShowAddModal(true);
                                 }}
@@ -3427,6 +3499,18 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                             >
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4"></path></svg>
                                 Add Exam
+                            </button>
+
+                            <button
+                                onClick={() => setShowSettingsModal(true)}
+                                title="Settings"
+                                aria-label="Settings"
+                                className="p-2 bg-gray-100 hover:bg-gray-200 text-gray-600 hover:text-gray-900 rounded-xl border border-gray-200 transition-colors flex items-center justify-center cursor-pointer"
+                            >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                                </svg>
                             </button>
 
                             <button
@@ -3711,9 +3795,13 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                                         <div className="flex flex-wrap justify-between items-start gap-2 mb-1">
                                             <div className="flex flex-wrap items-center gap-1.5">
                                                 {/* Origin / Ownership Badge */}
-                                                {exam.isUniversal ? (
+                                                {isOfficialExam(exam) ? (
                                                     <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-extrabold tracking-wider bg-indigo-100 text-indigo-800 uppercase border border-indigo-200">
-                                                        🏛️ Universal
+                                                        🏛️ Official
+                                                    </span>
+                                                ) : isPracticeFromAdmin(exam) ? (
+                                                    <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-extrabold tracking-wider bg-sky-100 text-sky-800 uppercase border border-sky-200">
+                                                        📝 Practice
                                                     </span>
                                                 ) : isExamOwner ? (
                                                     <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-extrabold tracking-wider bg-blue-100 text-blue-800 uppercase border border-blue-200">
@@ -3757,6 +3845,16 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                                                 <button onClick={() => setSelectedExamStats(exam)} title="Exam Info & Your History" className="p-1 text-gray-400 hover:text-blue-600 transition-colors cursor-pointer">
                                                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                                 </button>
+
+                                                {isAdmin && (isOfficialExam(exam) || isPracticeFromAdmin(exam)) && (
+                                                    <button
+                                                        onClick={() => handleSetExamCategory(exam, isOfficialExam(exam) ? 'practice' : 'official')}
+                                                        title={isOfficialExam(exam) ? "Move to Practice Exams" : "Move to Official Exams"}
+                                                        className={`px-1.5 py-0.5 text-[10px] font-bold rounded border transition-colors cursor-pointer ${isOfficialExam(exam) ? 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100' : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'}`}
+                                                    >
+                                                        {isOfficialExam(exam) ? '→ Practice' : '→ Official'}
+                                                    </button>
+                                                )}
 
                                                 {canShare && (
                                                     <button onClick={() => handleOpenShareModal(exam)} title="Share Exam with Users" className="p-1 text-gray-400 hover:text-indigo-600 transition-colors cursor-pointer">
@@ -4152,22 +4250,32 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                                 </div>
 
                                 <div className="p-6 overflow-y-auto flex-1">
-                                    {/* Admin Choice: Universal Exam vs User Exam */}
+                                    {/* Admin Choice: Official Exam vs Practice Exam vs Personal Exam */}
                                     {isAdmin && (
                                         <div className="mb-4 p-3 bg-indigo-50 border border-indigo-200 rounded-xl">
                                             <label className="block text-xs font-bold text-indigo-900 mb-1.5 uppercase tracking-wide">
-                                                Exam Destination & Audience
+                                                Exam Destination & Audience (Admin Only)
                                             </label>
                                             <div className="flex flex-wrap gap-4 text-xs font-bold">
                                                 <label className="flex items-center gap-2 cursor-pointer">
                                                     <input
                                                         type="radio"
                                                         name="examDest"
-                                                        checked={examDestination === 'universal'}
-                                                        onChange={() => setExamDestination('universal')}
+                                                        checked={examDestination === 'official'}
+                                                        onChange={() => setExamDestination('official')}
                                                         className="text-indigo-600"
                                                     />
-                                                    <span className="text-indigo-950">Universal Exam (Visible to ALL students, editable only by Admin)</span>
+                                                    <span className="text-indigo-950">Official Exam (Admin only, visible to all)</span>
+                                                </label>
+                                                <label className="flex items-center gap-2 cursor-pointer">
+                                                    <input
+                                                        type="radio"
+                                                        name="examDest"
+                                                        checked={examDestination === 'practice'}
+                                                        onChange={() => setExamDestination('practice')}
+                                                        className="text-sky-600"
+                                                    />
+                                                    <span className="text-sky-900">Practice Exam (Admin only, visible to all)</span>
                                                 </label>
                                                 <label className="flex items-center gap-2 cursor-pointer">
                                                     <input
@@ -4177,7 +4285,7 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                                                         onChange={() => setExamDestination('userExam')}
                                                         className="text-indigo-600"
                                                     />
-                                                    <span className="text-gray-800">Personal Exam (Created under your account)</span>
+                                                    <span className="text-gray-800">Personal Exam (Under your account)</span>
                                                 </label>
                                             </div>
                                         </div>
@@ -4629,6 +4737,88 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                     </>
                     )}
 
+                    {/* Settings Modal */}
+                    {showSettingsModal && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-60 p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl flex flex-col max-w-md w-full overflow-hidden border border-gray-200">
+                                <div className="p-5 border-b border-gray-200 flex justify-between items-center bg-gray-50">
+                                    <div>
+                                        <h3 className="text-lg font-bold text-gray-900">Settings</h3>
+                                        <p className="text-xs text-gray-500">Customize grading thresholds and appearance.</p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowSettingsModal(false)}
+                                        className="text-gray-400 hover:text-gray-700 cursor-pointer"
+                                    >
+                                        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                    </button>
+                                </div>
+
+                                <div className="p-6 space-y-5">
+                                    {/* Hard Mode Toggle */}
+                                    <div className="p-4 rounded-xl border border-gray-200 bg-gray-50 space-y-2">
+                                        <div className="flex items-center justify-between gap-3">
+                                            <div className="text-sm font-bold text-gray-900">Hard Mode</div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={hardMode}
+                                                onClick={() => setHardMode(prev => !prev)}
+                                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${hardMode ? 'bg-blue-600' : 'bg-gray-300'}`}
+                                            >
+                                                <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${hardMode ? 'translate-x-6' : 'translate-x-1'}`} />
+                                            </button>
+                                        </div>
+                                        <p className="text-[11px] text-gray-500 leading-snug">
+                                            {hardMode
+                                                ? 'Turn OFF for standard grading: 100% Gold, 85–99% Green, 75–84% Yellow, below 75% Red.'
+                                                : 'Turn ON for stricter grading: 100% Gold, 95–99% Green, 90–94% Yellow, below 90% Red.'}
+                                        </p>
+                                    </div>
+
+                                    {/* Appearance Toggle (Dark / Light) */}
+                                    <div className="p-4 rounded-xl border border-gray-200 bg-gray-50 space-y-2">
+                                        <div className="flex items-center justify-between gap-3">
+                                            <div className="text-sm font-bold text-gray-900">Appearance</div>
+                                            <div className="flex items-center gap-1 p-1 bg-white rounded-lg border border-gray-200 text-xs font-bold">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setDarkMode(false)}
+                                                    className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${!darkMode ? 'bg-blue-600 text-white' : 'text-gray-500 hover:text-gray-900'}`}
+                                                >
+                                                    Light
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setDarkMode(true)}
+                                                    className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${darkMode ? 'bg-blue-600 text-white' : 'text-gray-500 hover:text-gray-900'}`}
+                                                >
+                                                    Dark
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <p className="text-[11px] text-gray-500 leading-snug">
+                                            {darkMode
+                                                ? 'Switch to Light Mode for a bright daytime layout.'
+                                                : 'Switch to Dark Mode for low-glare reading at night.'}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="p-4 border-t border-gray-200 bg-gray-50 flex justify-end">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowSettingsModal(false)}
+                                        className="px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                                    >
+                                        Done
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Delete Exam Confirmation Modal */}
                     {examToDelete && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
@@ -4723,7 +4913,13 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
 
     const totalPossible = activeExam?.questions ? getTotalPossibleScore(activeExam) : 1;
     const finalScorePct = activeExam?.questions?.length ? Math.round((score / totalPossible) * 100) : 0;
-    const scoreColorClass = finalScorePct === 100 ? "text-yellow-500" : finalScorePct >= 95 ? "text-emerald-600" : finalScorePct >= 90 ? "text-amber-500" : "text-rose-600";
+    const scoreColorClass = finalScorePct === 100
+        ? "text-yellow-500"
+        : finalScorePct >= (hardMode ? 95 : 85)
+            ? "text-emerald-600"
+            : finalScorePct >= (hardMode ? 90 : 75)
+                ? "text-amber-500"
+                : "text-rose-600";
     const displayScoreText = finalScorePct === 100 ? (
         <span><span className="animate-crown">👑</span> 100%</span>
     ) : `${finalScorePct}%`;
