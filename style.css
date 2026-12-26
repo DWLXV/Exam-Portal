@@ -40,3 +40,261 @@
 .animate-cyan-bg {
   animation: cyanCelebrationOverlay 2.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
+
+/* --- Educational Slate-Navy Dark Mode (WCAG AA Accessible) --- */
+body.dark-mode {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+body.dark-mode .bg-gray-50,
+body.dark-mode .min-h-screen.bg-gray-50 {
+  background-color: #0f172a !important;
+}
+
+body.dark-mode .bg-white,
+body.dark-mode .bg-\[\#f9fafb\] {
+  background-color: #1e293b !important;
+  color: #e2e8f0 !important;
+}
+
+body.dark-mode .bg-gray-100,
+body.dark-mode .bg-gray-50\/50 {
+  background-color: #263349 !important;
+}
+
+body.dark-mode .bg-gray-200 {
+  background-color: #334155 !important;
+}
+
+body.dark-mode .bg-gray-300 {
+  background-color: #475569 !important;
+}
+
+body.dark-mode .hover\:bg-gray-50:hover,
+body.dark-mode .hover\:bg-gray-100:hover,
+body.dark-mode .hover\:bg-gray-200:hover {
+  background-color: #334155 !important;
+}
+
+/* Auth screen gradient override */
+body.dark-mode .bg-gradient-to-br {
+  background-image: linear-gradient(to bottom right, #0f172a, #172033, #1e293b) !important;
+}
+
+body.dark-mode .bg-gradient-to-b {
+  background-image: none !important;
+}
+
+/* Typography (soft off-white for zero halation & high legibility) */
+body.dark-mode .text-gray-900,
+body.dark-mode .text-\[\#111827\],
+body.dark-mode .text-gray-800 {
+  color: #e2e8f0 !important;
+}
+
+body.dark-mode .text-gray-700,
+body.dark-mode .text-gray-600 {
+  color: #cbd5e1 !important;
+}
+
+body.dark-mode .text-gray-500,
+body.dark-mode .text-gray-400 {
+  color: #94a3b8 !important;
+}
+
+body.dark-mode .hover\:text-gray-900:hover,
+body.dark-mode .hover\:text-gray-800:hover,
+body.dark-mode .hover\:text-gray-700:hover {
+  color: #f8fafc !important;
+}
+
+/* Borders & Dividers */
+body.dark-mode .border-gray-100,
+body.dark-mode .border-gray-200,
+body.dark-mode .border-gray-200\/90,
+body.dark-mode .border-gray-200\/60,
+body.dark-mode .border-gray-300 {
+  border-color: #334155 !important;
+}
+
+/* Inputs, Selects & Textareas */
+body.dark-mode input,
+body.dark-mode select,
+body.dark-mode textarea {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+body.dark-mode input::placeholder,
+body.dark-mode textarea::placeholder {
+  color: #64748b !important;
+}
+
+body.dark-mode input:focus,
+body.dark-mode select:focus,
+body.dark-mode textarea:focus {
+  border-color: #60a5fa !important;
+}
+
+/* Calm Educational Blue Primary Accents */
+body.dark-mode .bg-blue-600 {
+  background-color: #3b82f6 !important;
+  color: #f8fafc !important;
+}
+
+body.dark-mode .hover\:bg-blue-700:hover {
+  background-color: #2563eb !important;
+}
+
+body.dark-mode .bg-gray-900 {
+  background-color: #3b82f6 !important;
+  color: #f8fafc !important;
+}
+
+body.dark-mode .hover\:bg-gray-800:hover {
+  background-color: #2563eb !important;
+}
+
+body.dark-mode .text-blue-600,
+body.dark-mode .text-blue-700,
+body.dark-mode .text-blue-800,
+body.dark-mode .text-blue-900,
+body.dark-mode .text-indigo-500,
+body.dark-mode .text-indigo-600,
+body.dark-mode .text-indigo-700,
+body.dark-mode .text-indigo-800,
+body.dark-mode .text-indigo-900,
+body.dark-mode .text-indigo-950 {
+  color: #93c5fd !important;
+}
+
+body.dark-mode .text-sky-700,
+body.dark-mode .text-sky-800,
+body.dark-mode .text-sky-900 {
+  color: #7dd3fc !important;
+}
+
+body.dark-mode .text-purple-700,
+body.dark-mode .text-purple-800,
+body.dark-mode .text-purple-900 {
+  color: #c4b5fd !important;
+}
+
+/* Soft Tinted Info, Passage & Badge Surfaces */
+body.dark-mode .bg-blue-50,
+body.dark-mode .bg-blue-50\/50,
+body.dark-mode .bg-blue-50\/60,
+body.dark-mode .bg-blue-50\/70,
+body.dark-mode .bg-blue-100,
+body.dark-mode .bg-indigo-50,
+body.dark-mode .bg-indigo-100 {
+  background-color: rgba(59, 130, 246, 0.16) !important;
+  border-color: rgba(96, 165, 250, 0.35) !important;
+}
+
+body.dark-mode .bg-sky-50,
+body.dark-mode .bg-sky-100 {
+  background-color: rgba(14, 165, 233, 0.16) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+body.dark-mode .bg-purple-50,
+body.dark-mode .bg-purple-50\/70,
+body.dark-mode .bg-purple-100 {
+  background-color: rgba(139, 92, 246, 0.16) !important;
+  border-color: rgba(167, 139, 250, 0.35) !important;
+}
+
+/* Semantic Grading & Status Surfaces */
+body.dark-mode .bg-emerald-50,
+body.dark-mode .bg-emerald-50\/60,
+body.dark-mode .bg-emerald-50\/80,
+body.dark-mode .bg-emerald-100,
+body.dark-mode .bg-green-50,
+body.dark-mode .bg-green-100 {
+  background-color: rgba(34, 197, 94, 0.14) !important;
+  border-color: rgba(74, 222, 128, 0.4) !important;
+}
+
+body.dark-mode .bg-amber-50,
+body.dark-mode .bg-amber-50\/70,
+body.dark-mode .bg-amber-50\/80,
+body.dark-mode .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+  border-color: rgba(251, 191, 36, 0.42) !important;
+}
+
+body.dark-mode .bg-yellow-100\/90 {
+  background-color: rgba(250, 204, 21, 0.16) !important;
+  border-color: rgba(250, 204, 21, 0.5) !important;
+}
+
+body.dark-mode .bg-rose-50,
+body.dark-mode .bg-rose-50\/60,
+body.dark-mode .bg-rose-50\/80,
+body.dark-mode .bg-rose-100,
+body.dark-mode .bg-red-50,
+body.dark-mode .bg-red-100 {
+  background-color: rgba(239, 68, 68, 0.15) !important;
+  border-color: rgba(248, 113, 113, 0.42) !important;
+}
+
+/* Semantic Text Colors (desaturated for dark backgrounds) */
+body.dark-mode .text-emerald-600,
+body.dark-mode .text-emerald-700,
+body.dark-mode .text-emerald-800,
+body.dark-mode .text-emerald-900,
+body.dark-mode .text-green-700,
+body.dark-mode .text-green-800,
+body.dark-mode .text-green-900 {
+  color: #4ade80 !important;
+}
+
+body.dark-mode .text-amber-500,
+body.dark-mode .text-amber-700,
+body.dark-mode .text-amber-800,
+body.dark-mode .text-amber-900,
+body.dark-mode .text-yellow-500,
+body.dark-mode .text-yellow-900 {
+  color: #fcd34d !important;
+}
+
+body.dark-mode .text-rose-600,
+body.dark-mode .text-rose-700,
+body.dark-mode .text-rose-800,
+body.dark-mode .text-rose-900,
+body.dark-mode .text-red-500,
+body.dark-mode .text-red-600,
+body.dark-mode .text-red-700,
+body.dark-mode .text-red-800 {
+  color: #f87171 !important;
+}
+
+/* Keep score progress pill text crisp on bright inline gradients */
+body.dark-mode .grade-badge-pill {
+  color: #0f172a !important;
+}
+
+/* Flagged question textarea in dark mode */
+body.dark-mode .bg-\[\#fffeeb\] {
+  background-color: rgba(245, 158, 11, 0.12) !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(251, 191, 36, 0.45) !important;
+}
+
+/* Custom dark scrollbars */
+body.dark-mode ::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+
+body.dark-mode ::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+
+body.dark-mode ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
