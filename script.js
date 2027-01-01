@@ -1625,6 +1625,91 @@ function App() {
     const [submissionDate, setSubmissionDate] = useState(null);
     const [feedbackMode, setFeedbackMode] = useState('after_finishing');
     const [pendingStartExam, setPendingStartExam] = useState(null);
+    const [resumeExamPrompt, setResumeExamPrompt] = useState(null);
+
+    const getSavedProgressMap = () => {
+        if (!currentUser?.uid) return {};
+        try {
+            const raw = localStorage.getItem(`saved_exam_progress_${currentUser.uid}`);
+            return raw ? JSON.parse(raw) : {};
+        } catch (e) {
+            return {};
+        }
+    };
+
+    const getSavedExamProgress = (examId) => {
+        if (!examId) return null;
+        return getSavedProgressMap()[examId] || null;
+    };
+
+    const saveExamProgress = () => {
+        if (!currentUser?.uid || !activeExam?.id) return;
+        const map = getSavedProgressMap();
+        map[activeExam.id] = {
+            examId: activeExam.id,
+            activeExamQuestions: activeExam.questions,
+            answers,
+            flagged,
+            flagReasons,
+            timeLeft,
+            currentIndex,
+            uatSection,
+            feedbackMode,
+            checkedQuestions,
+            manualOverrides,
+            selfMarkDecided,
+            savedAt: Date.now()
+        };
+        try {
+            localStorage.setItem(`saved_exam_progress_${currentUser.uid}`, JSON.stringify(map));
+        } catch (e) {
+            console.warn('Could not save exam progress:', e);
+        }
+    };
+
+    const clearSavedExamProgress = (examId) => {
+        if (!currentUser?.uid || !examId) return;
+        const map = getSavedProgressMap();
+        if (map[examId]) {
+            delete map[examId];
+            try {
+                localStorage.setItem(`saved_exam_progress_${currentUser.uid}`, JSON.stringify(map));
+            } catch (e) {
+                console.warn('Could not clear saved progress:', e);
+            }
+        }
+    };
+
+    const handleStartExamClick = (exam) => {
+        const saved = getSavedExamProgress(exam?.id);
+        if (saved) {
+            setResumeExamPrompt({ exam, saved });
+        } else {
+            setPendingStartExam(exam);
+        }
+    };
+
+    const handleContinueSavedExam = (exam, saved) => {
+        setResumeExamPrompt(null);
+        setActiveExam({
+            ...exam,
+            questions: Array.isArray(saved.activeExamQuestions) && saved.activeExamQuestions.length > 0
+                ? saved.activeExamQuestions
+                : exam.questions
+        });
+        setAnswers(saved.answers || {});
+        setFlagged(saved.flagged || {});
+        setFlagReasons(saved.flagReasons || {});
+        setTimeLeft(saved.timeLeft ?? (exam.durationMinutes * 60));
+        setCurrentIndex(saved.currentIndex || 0);
+        setUatSection(saved.uatSection || null);
+        setFeedbackMode(saved.feedbackMode || 'after_finishing');
+        setCheckedQuestions(saved.checkedQuestions || {});
+        setManualOverrides(saved.manualOverrides || {});
+        setSelfMarkDecided(saved.selfMarkDecided || {});
+        setTimerStatus('running');
+        setCurrentView('exam');
+    };
     const [checkedQuestions, setCheckedQuestions] = useState({});
     const [selfMarkDecided, setSelfMarkDecided] = useState({});
 
@@ -1700,6 +1785,91 @@ function App() {
     const [customSubjects, setCustomSubjects] = useState(['Mathematics', 'Physics', 'Chemistry', 'Biology', 'English']);
 
     const [selectedExamStats, setSelectedExamStats] = useState(null);
+
+    // Track which newly added exams the current user has already opened to take
+    const [openedExamIds, setOpenedExamIds] = useState([]);
+
+    useEffect(() => {
+        if (!currentUser?.uid) {
+            setOpenedExamIds([]);
+            return;
+        }
+        // Load cached opened IDs immediately
+        try {
+            const raw = localStorage.getItem(`opened_exams_${currentUser.uid}`);
+            if (raw) setOpenedExamIds(JSON.parse(raw));
+        } catch (err) {
+            console.warn('Failed to read opened_exams from localStorage:', err);
+        }
+        // Sync from Firestore user profile so it follows the user across devices
+        const unsubscribe = db.collection('users').doc(currentUser.uid).onSnapshot((doc) => {
+            if (doc.exists && Array.isArray(doc.data().openedExamIds)) {
+                const ids = doc.data().openedExamIds;
+                setOpenedExamIds(ids);
+                try {
+                    localStorage.setItem(`opened_exams_${currentUser.uid}`, JSON.stringify(ids));
+                } catch (e) { /* ignore storage errors */ }
+            }
+        }, (err) => {
+            console.warn('openedExamIds sync notice:', err);
+        });
+        return () => unsubscribe();
+    }, [currentUser?.uid]);
+
+    const markExamAsOpened = (examId) => {
+        if (!examId || !currentUser?.uid) return;
+        setOpenedExamIds(prev => {
+            if (prev.includes(examId)) return prev;
+            const next = [...prev, examId];
+            try {
+                localStorage.setItem(`opened_exams_${currentUser.uid}`, JSON.stringify(next));
+            } catch (e) { /* ignore storage errors */ }
+            db.collection('users').doc(currentUser.uid).set({
+                openedExamIds: next
+            }, { merge: true }).catch(err => console.warn('Could not save openedExamIds:', err));
+            return next;
+        });
+    };
+
+    const getExamAddedTime = (exam) => {
+        if (!exam) return 0;
+        const ts = exam.createdAt;
+        if (ts) {
+            if (typeof ts.toMillis === 'function') return ts.toMillis();
+            if (typeof ts.toDate === 'function') return ts.toDate().getTime();
+            if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+            if (typeof ts._seconds === 'number') return ts._seconds * 1000;
+            if (typeof ts === 'number') return ts;
+            if (typeof ts === 'string') {
+                const parsed = Date.parse(ts);
+                if (!isNaN(parsed)) return parsed;
+            }
+        }
+        if (typeof exam.id === 'string') {
+            const match = exam.id.match(/-(\d{10,})$/);
+            if (match) return Number(match[1]);
+        }
+        return 0;
+    };
+
+    const formatExamAddedDate = (exam) => {
+        const ms = getExamAddedTime(exam);
+        if (!ms) return 'Unknown date';
+        return new Date(ms).toLocaleString(undefined, {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+    };
+
+    // Only exams created from now on (isNewlyAdded === true) show NEW until the user opens them
+    const isExamNew = (exam) => {
+        if (!exam?.id) return false;
+        if (exam.isNewlyAdded !== true) return false;
+        return !openedExamIds.includes(exam.id);
+    };
 
     const SUBJECT_TIME_PER_QUESTION = {
         'Mathematics': 3.0,
@@ -1960,13 +2130,26 @@ function App() {
         }
     }, [currentUser?.uid, isAdmin]);
 
-    // Load all registered users for Admin Console
+    // Load all registered users for Admin Console (sorted by registration date, newest first)
     const loadAllUsers = async () => {
         if (!isAdmin) return;
         setLoadingAllUsers(true);
         try {
             const snap = await db.collection('users').get();
-            setAllUsersList(snap.docs.map(d => d.data()));
+            const toMs = (ts) => {
+                if (!ts) return 0;
+                if (typeof ts.toMillis === 'function') return ts.toMillis();
+                if (typeof ts.toDate === 'function') return ts.toDate().getTime();
+                if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+                if (typeof ts._seconds === 'number') return ts._seconds * 1000;
+                if (typeof ts === 'number') return ts;
+                const parsed = Date.parse(ts);
+                return isNaN(parsed) ? 0 : parsed;
+            };
+            const users = snap.docs
+                .map(d => d.data())
+                .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+            setAllUsersList(users);
         } catch (err) {
             console.error("Error loading users:", err);
         } finally {
@@ -2058,11 +2241,37 @@ function App() {
                         setManualOverrides(sessionData.manualOverrides || {});
                         setSelfMarkDecided(sessionData.selfMarkDecided || {});
                         setCurrentView('exam');
+                        return;
                     }
                 } catch (e) {
                     console.error("Failed to restore exam session", e);
                     localStorage.removeItem('exam_in_progress');
                 }
+            }
+
+            // Handle redirect link from email notification: ?exam=<examId>
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const linkedExamId = params.get('exam');
+                if (linkedExamId) {
+                    const targetExam = exams.find(e => e.id === linkedExamId);
+                    if (targetExam) {
+                        if (isOfficialExam(targetExam)) setDashboardTab('official');
+                        else if (isPracticeFromAdmin(targetExam)) setDashboardTab('practice');
+                        else if (targetExam.ownerId === currentUser?.uid) setDashboardTab('my_exams');
+                        else if (Array.isArray(targetExam.sharedWith) && targetExam.sharedWith.includes(currentUser?.uid)) setDashboardTab('shared');
+                        else setDashboardTab('public');
+
+                        setPendingStartExam(targetExam);
+                        // Remove ?exam=... from URL so refreshing won't re-open it
+                        params.delete('exam');
+                        const cleanQuery = params.toString();
+                        const cleanUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '') + window.location.hash;
+                        window.history.replaceState({}, document.title, cleanUrl);
+                    }
+                }
+            } catch (e) {
+                console.warn('Deep-link check notice:', e);
             }
         }
     }, [loadingExams, exams]);
@@ -2260,12 +2469,58 @@ function App() {
             examCategory: savedCategory,
             sharedWith: [],
             sharedWithUsernames: [],
-            collectionSource: targetCollection
+            collectionSource: targetCollection,
+            isNewlyAdded: true
         };
 
         try {
             await db.collection(targetCollection).doc(generatedId).set(newExamObj);
             setExams(prev => [newExamObj, ...prev]);
+
+            // Queue email notifications for all registered users when a universal exam is added
+            // (Delivered via the Firebase "Trigger Email from Firestore" extension watching /mail)
+            if (isSavingAsUniversal) {
+                try {
+                    const usersSnap = await db.collection('users').get();
+                    const recipientEmails = Array.from(new Set(
+                        usersSnap.docs
+                            .map(doc => (doc.data()?.email || '').trim().toLowerCase())
+                            .filter(Boolean)
+                    ));
+                    if (recipientEmails.length > 0) {
+                        const baseUrl = `${window.location.origin}${window.location.pathname}`;
+                        const examLink = `${baseUrl}?exam=${encodeURIComponent(generatedId)}`;
+                        const categoryLabel = savedCategory === 'official' ? 'Official Exam' : 'Practice Exam';
+                        await db.collection('mail').add({
+                            to: ADMIN_EMAIL,
+                            bcc: recipientEmails,
+                            examId: generatedId,
+                            examTitle: examTitle,
+                            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                            message: {
+                                subject: `New ${categoryLabel}: ${examTitle}`,
+                                text: `A new ${categoryLabel} has been added to Exam Portal: ${examTitle} (${effectiveSubject}, ${compiledQuestions.length} questions, ${calculatedDurationMinutes} mins).\n\nOpen it here: ${examLink}`,
+                                html: `
+                                    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 20px; border: 1px solid #e5e7eb; border-radius: 12px;">
+                                        <p style="font-size: 12px; font-weight: bold; color: #2563eb; text-transform: uppercase; letter-spacing: 0.05em; margin: 0 0 8px;">Exam Portal • New ${categoryLabel}</p>
+                                        <h2 style="font-size: 20px; color: #111827; margin: 0 0 12px;">${examTitle}</h2>
+                                        ${examDescription ? `<p style="font-size: 14px; color: #4b5563; margin: 0 0 14px;">${examDescription}</p>` : ''}
+                                        <p style="font-size: 13px; color: #374151; margin: 0 0 18px;">
+                                            <strong>Subject:</strong> ${effectiveSubject} &nbsp;•&nbsp;
+                                            <strong>Questions:</strong> ${compiledQuestions.length} &nbsp;•&nbsp;
+                                            <strong>Duration:</strong> ${calculatedDurationMinutes} mins
+                                        </p>
+                                        <a href="${examLink}" style="display: inline-block; background-color: #2563eb; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; padding: 12px 22px; border-radius: 8px;">Open Exam</a>
+                                        <p style="font-size: 11px; color: #9ca3af; margin-top: 18px;">If the button doesn't work, copy and paste this link into your browser:<br>${examLink}</p>
+                                    </div>
+                                `
+                            }
+                        });
+                    }
+                } catch (mailErr) {
+                    console.warn("Could not queue exam notification emails:", mailErr);
+                }
+            }
 
             setExamTitle('');
             setExamType('default');
@@ -2413,7 +2668,9 @@ function App() {
         return arr;
     };
 const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
-    
+        if (exam?.id) {
+            markExamAsOpened(exam.id);
+        }
         let shuffledQuestions = [...(exam.questions || [])];
         const shouldShuffle = exam.shuffleQuestions !== false;
         if (shouldShuffle) {
@@ -2621,6 +2878,8 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
             db.collection('userHistory').doc(currentUser.uid).collection('attempts').doc(tempDocId).set(attemptData)
                 .catch(err => console.error("Error saving attempt to Firestore:", err));
         }
+
+        clearSavedExamProgress(activeExam?.id);
 
         if (callback) {
             callback();
@@ -2978,9 +3237,8 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
 
     const handleConfirmExitAndSubmit = () => {
         setShowExitConfirmModal(false);
-        handleSubmit(() => {
-            exitToDashboard();
-        });
+        saveExamProgress();
+        exitToDashboard();
     };
 
     const openExportModal = () => {
@@ -3349,14 +3607,16 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
         return isOfficialExam(exam);
     });
 
-    const filteredExams = tabFilteredExams.filter(exam => {
-        const matchesSearch = exam.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (exam.description && exam.description.toLowerCase().includes(searchQuery.toLowerCase())) ||
-            (exam.subject && exam.subject.toLowerCase().includes(searchQuery.toLowerCase())) ||
-            (exam.ownerUsername && exam.ownerUsername.toLowerCase().includes(searchQuery.toLowerCase()));
-        const matchesSubject = selectedSubjectFilter === 'All' || exam.subject === selectedSubjectFilter;
-        return matchesSearch && matchesSubject;
-    });
+    const filteredExams = tabFilteredExams
+        .filter(exam => {
+            const matchesSearch = (exam.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                (exam.description && exam.description.toLowerCase().includes(searchQuery.toLowerCase())) ||
+                (exam.subject && exam.subject.toLowerCase().includes(searchQuery.toLowerCase())) ||
+                (exam.ownerUsername && exam.ownerUsername.toLowerCase().includes(searchQuery.toLowerCase()));
+            const matchesSubject = selectedSubjectFilter === 'All' || exam.subject === selectedSubjectFilter;
+            return matchesSearch && matchesSubject;
+        })
+        .sort((a, b) => getExamAddedTime(b) - getExamAddedTime(a));
 
     const getExamGradeStyling = (scorePct) => {
         if (scorePct === undefined || scorePct === null || scorePct === -1) {
@@ -3416,6 +3676,14 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
         public: exams.filter(e => e.visibility === 'public' && e.ownerId !== currentUser?.uid && isExamQualified(e)).length,
         pendingPublic: pendingPublicCount,
         shared: exams.filter(e => Array.isArray(e.sharedWith) && e.sharedWith.includes(currentUser?.uid) && e.ownerId !== currentUser?.uid).length
+    };
+
+    const tabHasNew = {
+        official: exams.some(e => isOfficialExam(e) && isExamNew(e)),
+        practice: exams.some(e => isPracticeFromAdmin(e) && isExamNew(e)),
+        my_exams: exams.some(e => e.ownerId === currentUser?.uid && isExamNew(e)),
+        public: exams.some(e => e.visibility === 'public' && e.ownerId !== currentUser?.uid && isExamQualified(e) && isExamNew(e)),
+        shared: exams.some(e => Array.isArray(e.sharedWith) && e.sharedWith.includes(currentUser?.uid) && e.ownerId !== currentUser?.uid && isExamNew(e))
     };
 
     // Full screen loading indicator while checking auth
@@ -3531,6 +3799,9 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                             className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 cursor-pointer ${dashboardTab === 'official' && !selectedAdminUserFilter ? 'bg-blue-600 text-white shadow-sm' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'}`}
                         >
                             <span>Official Exams</span>
+                            {tabHasNew.official && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white shrink-0" title="New exams available" />
+                            )}
                             <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${dashboardTab === 'official' && !selectedAdminUserFilter ? 'bg-blue-700 text-white' : 'bg-gray-100 text-gray-600'}`}>{tabCounts.official}</span>
                         </button>
 
@@ -3539,6 +3810,9 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                             className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 cursor-pointer ${dashboardTab === 'practice' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'}`}
                         >
                             <span>Practice Exams</span>
+                            {tabHasNew.practice && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white shrink-0" title="New exams available" />
+                            )}
                             <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${dashboardTab === 'practice' ? 'bg-indigo-700 text-white' : 'bg-gray-100 text-gray-600'}`}>{tabCounts.practice}</span>
                         </button>
 
@@ -3547,6 +3821,9 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                             className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 cursor-pointer ${dashboardTab === 'my_exams' ? 'bg-blue-600 text-white shadow-sm' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'}`}
                         >
                             <span>My Exams</span>
+                            {tabHasNew.my_exams && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white shrink-0" title="New exams available" />
+                            )}
                             <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${dashboardTab === 'my_exams' ? 'bg-blue-700 text-white' : 'bg-gray-100 text-gray-600'}`}>{tabCounts.my_exams}</span>
                         </button>
 
@@ -3555,6 +3832,9 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                             className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 cursor-pointer ${dashboardTab === 'public' ? 'bg-purple-600 text-white shadow-sm' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'}`}
                         >
                             <span>Community Public</span>
+                            {tabHasNew.public && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white shrink-0" title="New exams available" />
+                            )}
                             <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${dashboardTab === 'public' ? 'bg-purple-700 text-white' : 'bg-gray-100 text-gray-600'}`}>{tabCounts.public}</span>
                             {isAdmin && tabCounts.pendingPublic > 0 && (
                                 <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-900 border border-amber-300">
@@ -3568,6 +3848,9 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                             className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 cursor-pointer ${dashboardTab === 'shared' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'}`}
                         >
                             <span>Shared with Me</span>
+                            {tabHasNew.shared && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white shrink-0" title="New exams available" />
+                            )}
                             <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${dashboardTab === 'shared' ? 'bg-emerald-700 text-white' : 'bg-gray-100 text-gray-600'}`}>{tabCounts.shared}</span>
                         </button>
 
@@ -3794,6 +4077,12 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                                     >
                                         <div className="flex flex-wrap justify-between items-start gap-2 mb-1">
                                             <div className="flex flex-wrap items-center gap-1.5">
+                                                {isExamNew(exam) && (
+                                                    <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-black tracking-wider bg-red-500 text-white uppercase shadow-sm animate-pulse">
+                                                        NEW
+                                                    </span>
+                                                )}
+
                                                 {/* Origin / Ownership Badge */}
                                                 {isOfficialExam(exam) ? (
                                                     <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-extrabold tracking-wider bg-indigo-100 text-indigo-800 uppercase border border-indigo-200">
@@ -3886,13 +4175,63 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                                                 <svg className="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                                 {exam.durationMinutes} mins • {exam.questions?.length || 0} Qs
                                             </div>
-                                            <button onClick={() => setPendingStartExam(exam)} className="px-3.5 py-1 bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold rounded-md transition-colors shadow-sm cursor-pointer">
-                                                Start Exam
+                                            <button onClick={() => handleStartExamClick(exam)} className="px-3.5 py-1 bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold rounded-md transition-colors shadow-sm cursor-pointer">
+                                                {getSavedExamProgress(exam.id) ? 'Resume Exam' : 'Start Exam'}
                                             </button>
                                         </div>
                                     </div>
                                 );
                             })}
+                        </div>
+                    )}
+
+                    {/* Continue or Restart Saved Exam Modal */}
+                    {resumeExamPrompt && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-60 p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full space-y-4">
+                                <div>
+                                    <h3 className="text-lg font-bold text-gray-900">Continue Previous Attempt?</h3>
+                                    <p className="text-xs text-gray-500 mt-1 truncate">{resumeExamPrompt.exam.title}</p>
+                                    <p className="text-xs text-gray-600 mt-2">
+                                        You have saved progress ({Object.keys(resumeExamPrompt.saved.answers || {}).length} answered). Would you like to continue where you left off or restart from the beginning?
+                                    </p>
+                                </div>
+
+                                <div className="space-y-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleContinueSavedExam(resumeExamPrompt.exam, resumeExamPrompt.saved)}
+                                        className="w-full text-left p-4 rounded-xl border-2 border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50 hover:border-emerald-400 transition-all cursor-pointer"
+                                    >
+                                        <div className="font-bold text-sm text-emerald-900">Continue Earlier Exam</div>
+                                        <div className="text-xs text-emerald-700 mt-0.5">Pick up right where you left off with your saved answers and timer.</div>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const examToRestart = resumeExamPrompt.exam;
+                                            clearSavedExamProgress(examToRestart.id);
+                                            setResumeExamPrompt(null);
+                                            setPendingStartExam(examToRestart);
+                                        }}
+                                        className="w-full text-left p-4 rounded-xl border-2 border-gray-200 bg-gray-50/70 hover:bg-gray-100 hover:border-gray-300 transition-all cursor-pointer"
+                                    >
+                                        <div className="font-bold text-sm text-gray-900">Restart Exam</div>
+                                        <div className="text-xs text-gray-600 mt-0.5">Clear saved progress and choose Right Away or After Finishing.</div>
+                                    </button>
+                                </div>
+
+                                <div className="flex justify-end pt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setResumeExamPrompt(null)}
+                                        className="px-4 py-2 text-xs font-semibold text-gray-600 hover:text-gray-900 bg-gray-100 hover:bg-gray-200 rounded-lg cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     )}
 
@@ -3962,6 +4301,7 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                                             <div><span className="font-semibold text-gray-700">Duration:</span> {selectedExamStats.durationMinutes} mins</div>
                                             <div><span className="font-semibold text-gray-700">Total Questions:</span> {selectedExamStats.questions?.length || 0}</div>
                                             <div><span className="font-semibold text-gray-700">Type:</span> {selectedExamStats.type}</div>
+                                            <div className="col-span-2"><span className="font-semibold text-gray-700">Added On:</span> {formatExamAddedDate(selectedExamStats)}</div>
                                         </div>
                                         <div className="mt-4 flex items-center gap-2 pt-3 border-t">
                                             <input
@@ -4984,11 +5324,11 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
             {showExitConfirmModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 transition-opacity">
                     <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">Submit & Exit?</h3>
-                        <p className="text-gray-600 text-sm mb-6">Returning to the dashboard will submit your exam right away and record your score. Are you sure?</p>
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">Save Progress & Leave?</h3>
+                        <p className="text-gray-600 text-sm mb-6">Are you sure you want to return to the dashboard? Your current progress will be saved so you can continue later without recording a 0% attempt.</p>
                         <div className="flex justify-end gap-3">
-                            <button onClick={() => setShowExitConfirmModal(false)} className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md font-medium">Cancel</button>
-                            <button onClick={handleConfirmExitAndSubmit} className="px-4 py-2 text-white bg-red-600 hover:bg-red-700 rounded-md font-medium">Yes, Submit & Exit</button>
+                            <button onClick={() => setShowExitConfirmModal(false)} className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md font-medium cursor-pointer">Stay on Exam</button>
+                            <button onClick={handleConfirmExitAndSubmit} className="px-4 py-2 text-white bg-blue-600 hover:bg-blue-700 rounded-md font-medium cursor-pointer">Yes, Save & Leave</button>
                         </div>
                     </div>
                 </div>
