@@ -28,7 +28,7 @@ const storage = firebase.storage();
 const ADMIN_UID = "l8ly3WOk2VQda4zLmeck4CORKbt1";
 const ADMIN_EMAIL = "eyob5524@gmail.com";
 
-const ImageUploadZone = ({ currentImage, onUploadSuccess }) => {
+const ImageUploadZone = ({ currentImage, onUploadSuccess, label = "Block Image Graphic" }) => {
     const [isDragging, setIsDragging] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
     const fileInputRef = useRef(null);
@@ -95,7 +95,7 @@ const ImageUploadZone = ({ currentImage, onUploadSuccess }) => {
     return (
         <div className="mt-3">
             <div className="flex justify-between items-center mb-1">
-                <label className="block text-xs font-bold text-gray-800">Block Image Graphic</label>
+                <label className="block text-xs font-bold text-gray-800">{label}</label>
                 {currentImage && (
                     <button
                         type="button"
@@ -1899,6 +1899,9 @@ function App() {
     const [editingExam, setEditingExam] = useState(null);
     const [editQuestions, setEditQuestions] = useState([]);
     const [isUpdatingExam, setIsUpdatingExam] = useState(false);
+    const [expandedEditQIdx, setExpandedEditQIdx] = useState(0);
+    const [editFilterMode, setEditFilterMode] = useState('all'); // 'all' | 'with_image'
+    const [showEditMeta, setShowEditMeta] = useState(true);
 
     const [examToDelete, setExamToDelete] = useState(null);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -2543,25 +2546,89 @@ function App() {
 
     const handleOpenEditModal = (exam) => {
         setEditingExam({ ...exam });
-        setEditQuestions(JSON.parse(JSON.stringify(exam.questions || [])));
+        const cloned = JSON.parse(JSON.stringify(exam.questions || []));
+        setEditQuestions(cloned);
+        setExpandedEditQIdx(cloned.length > 0 ? 0 : null);
+        setEditFilterMode('all');
+        setShowEditMeta(false);
     };
 
     const handleUpdateQuestionField = (qIdx, field, val) => {
-        const updated = [...editQuestions];
-        updated[qIdx][field] = val;
-        setEditQuestions(updated);
+        setEditQuestions(prev => prev.map((q, idx) => {
+            if (idx !== qIdx) return q;
+            const next = { ...q, [field]: val };
+            if (field === 'type') {
+                if (val === 'true_false') {
+                    next.options = [
+                        { id: "A", text: "True" },
+                        { id: "B", text: "False" }
+                    ];
+                    if (next.correctAnswer !== 'A' && next.correctAnswer !== 'B') {
+                        next.correctAnswer = 'A';
+                    }
+                } else if (val === 'mcq' && (!Array.isArray(next.options) || next.options.length < 2)) {
+                    next.options = [
+                        { id: "A", text: "Option A" },
+                        { id: "B", text: "Option B" },
+                        { id: "C", text: "Option C" },
+                        { id: "D", text: "Option D" }
+                    ];
+                    next.correctAnswer = 'A';
+                }
+            }
+            return next;
+        }));
     };
 
     const handleUpdateOptionText = (qIdx, optIdx, val) => {
-        const updated = [...editQuestions];
-        updated[qIdx].options[optIdx].text = val;
-        setEditQuestions(updated);
+        setEditQuestions(prev => prev.map((q, idx) => {
+            if (idx !== qIdx) return q;
+            const options = (q.options || []).map((opt, i) =>
+                i === optIdx ? { ...opt, text: val } : opt
+            );
+            return { ...q, options };
+        }));
+    };
+
+    const handleAddOptionToEdit = (qIdx) => {
+        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        setEditQuestions(prev => prev.map((q, idx) => {
+            if (idx !== qIdx) return q;
+            const currentOpts = q.options || [];
+            if (currentOpts.length >= letters.length) return q;
+            const nextId = letters[currentOpts.length];
+            return { ...q, options: [...currentOpts, { id: nextId, text: "" }] };
+        }));
+    };
+
+    const handleRemoveOptionFromEdit = (qIdx, optIdx) => {
+        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        setEditQuestions(prev => prev.map((q, idx) => {
+            if (idx !== qIdx) return q;
+            const currentOpts = q.options || [];
+            if (currentOpts.length <= 2) return q;
+            const removedId = currentOpts[optIdx].id;
+            const reindexed = currentOpts
+                .filter((_, i) => i !== optIdx)
+                .map((opt, i) => ({ ...opt, id: letters[i] }));
+            let nextCorrect = q.correctAnswer;
+            if (q.correctAnswer === removedId) {
+                nextCorrect = reindexed[0]?.id || 'A';
+            } else {
+                const oldIdx = currentOpts.findIndex(o => o.id === q.correctAnswer);
+                if (oldIdx > optIdx) nextCorrect = letters[oldIdx - 1];
+            }
+            return { ...q, options: reindexed, correctAnswer: nextCorrect };
+        }));
     };
 
     const handleAddQuestionToEdit = () => {
+        const newIdx = editQuestions.length;
         const newQ = {
-            id: editQuestions.length + 1,
+            id: newIdx + 1,
+            type: "mcq",
             text: "New Question Text",
+            image: "",
             passageTitle: "",
             passage: "",
             isHTML: false,
@@ -2569,13 +2636,29 @@ function App() {
                 { id: "A", text: "Option A" },
                 { id: "B", text: "Option B" },
                 { id: "C", text: "Option C" },
-                { id: "D", text: "Option D" },
-                { id: "E", text: "Option E" }
+                { id: "D", text: "Option D" }
             ],
             correctAnswer: "A",
             explanation: ""
         };
-        setEditQuestions([...editQuestions, newQ]);
+        setEditQuestions(prev => [...prev, newQ]);
+        setEditFilterMode('all');
+        setExpandedEditQIdx(newIdx);
+        setTimeout(() => {
+            const el = document.getElementById(`edit-q-card-${newIdx}`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 50);
+    };
+
+    const handleDuplicateQuestionInEdit = (qIdx) => {
+        const copy = JSON.parse(JSON.stringify(editQuestions[qIdx]));
+        const updated = [
+            ...editQuestions.slice(0, qIdx + 1),
+            copy,
+            ...editQuestions.slice(qIdx + 1)
+        ].map((q, idx) => ({ ...q, id: idx + 1 }));
+        setEditQuestions(updated);
+        setExpandedEditQIdx(qIdx + 1);
     };
 
     const handleDeleteQuestionFromEdit = (qIdx) => {
@@ -2584,6 +2667,11 @@ function App() {
                 .filter((_, idx) => idx !== qIdx)
                 .map((q, idx) => ({ ...q, id: idx + 1 }));
             setEditQuestions(updated);
+            if (expandedEditQIdx === qIdx) {
+                setExpandedEditQIdx(updated.length > 0 ? Math.max(0, qIdx - 1) : null);
+            } else if (typeof expandedEditQIdx === 'number' && expandedEditQIdx > qIdx) {
+                setExpandedEditQIdx(expandedEditQIdx - 1);
+            }
         }
     };
 
@@ -4818,261 +4906,513 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                     )}
 
                     {/* Edit Exam Modal */}
-                    {editingExam && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-60 p-4">
-                            <div className="bg-white rounded-xl shadow-2xl flex flex-col max-w-4xl w-full max-h-[90vh] overflow-hidden">
-                                <div className="p-5 border-b border-gray-200 flex justify-between items-center bg-gray-50">
-                                    <h3 className="text-xl font-bold text-gray-900">Edit Exam & Questions</h3>
-                                    <button onClick={() => setEditingExam(null)} className="text-gray-400 hover:text-gray-700 cursor-pointer">
-                                        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                                    </button>
-                                </div>
+                    {editingExam && (() => {
+                        const imageCount = editQuestions.filter(q => Boolean(q.image)).length;
+                        const visibleQuestions = editQuestions
+                            .map((q, qIdx) => ({ q, qIdx }))
+                            .filter(({ q }) => editFilterMode === 'all' || Boolean(q.image));
 
-                                <div className="p-6 overflow-y-auto space-y-6 flex-1">
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                                        <div>
-                                            <label className="block text-sm font-semibold text-gray-700 mb-1">Title</label>
-                                            <input type="text" value={editingExam.title} onChange={(e) => setEditingExam({ ...editingExam, title: e.target.value })} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+                        return (
+                            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-60 p-2 sm:p-4">
+                                <div className="bg-white rounded-xl shadow-2xl flex flex-col max-w-5xl w-full max-h-[94vh] overflow-hidden">
+                                    {/* Sticky Header */}
+                                    <div className="px-5 py-3.5 border-b border-gray-200 flex justify-between items-center bg-gray-50 shrink-0">
+                                        <div className="min-w-0">
+                                            <h3 className="text-lg font-bold text-gray-900 truncate">
+                                                Edit: {editingExam.title || 'Untitled Exam'}
+                                            </h3>
+                                            <p className="text-xs text-gray-500 mt-0.5">
+                                                {editQuestions.length} question{editQuestions.length === 1 ? '' : 's'}
+                                                {' · '}
+                                                {imageCount} with image{imageCount === 1 ? '' : 's'}
+                                            </p>
                                         </div>
-                                        <div>
-                                            <label className="block text-sm font-semibold text-gray-700 mb-1">Exam Type</label>
-                                            <select
-                                                value={editingExam.type || 'default'}
-                                                onChange={(e) => {
-                                                    const val = e.target.value;
-                                                    setEditingExam({
-                                                        ...editingExam,
-                                                        type: val,
-                                                        subject: val === 'UAT' && !editingExam.subject ? 'UAT' : editingExam.subject
-                                                    });
-                                                }}
-                                                className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingExam(null)}
+                                            className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-200 cursor-pointer"
+                                            title="Close"
+                                        >
+                                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                        </button>
+                                    </div>
+
+                                    {/* Single Scrollable Body */}
+                                    <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1 bg-gray-50/40">
+                                        {/* Collapsible Exam Details */}
+                                        <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowEditMeta(prev => !prev)}
+                                                className="w-full px-4 py-2.5 flex justify-between items-center text-left hover:bg-gray-50 cursor-pointer"
                                             >
-                                                <option value="default">Default</option>
-                                                <option value="UAT">UAT</option>
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="block text-sm font-semibold text-gray-700 mb-1">
-                                                Subject {editingExam.type === 'UAT' ? '(Auto: UAT)' : ''}
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={editingExam.type === 'UAT' ? (editingExam.subject || 'UAT') : editingExam.subject}
-                                                onChange={(e) => setEditingExam({ ...editingExam, subject: e.target.value })}
-                                                disabled={editingExam.type === 'UAT'}
-                                                className={`w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none ${editingExam.type === 'UAT' ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : ''}`}
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-sm font-semibold text-gray-700 mb-1">Duration (Mins)</label>
-                                            <input type="number" value={editingExam.durationMinutes} onChange={(e) => setEditingExam({ ...editingExam, durationMinutes: e.target.value })} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
-                                        </div>
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-sm font-semibold text-gray-700 mb-1">Description</label>
-                                        <textarea value={editingExam.description || ''} onChange={(e) => setEditingExam({ ...editingExam, description: e.target.value })} rows="2" className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
-                                    </div>
-
-                                    <div className="border-t pt-4">
-                                        <div className="flex justify-between items-center mb-4">
-                                            <h4 className="font-bold text-gray-900 text-base">Questions ({editQuestions.length})</h4>
-                                            <button onClick={handleAddQuestionToEdit} className="px-3 py-1 bg-green-600 hover:bg-green-700 text-white text-xs font-bold rounded flex items-center gap-1 cursor-pointer">
-                                                + Add Question
+                                                <span className="text-sm font-bold text-gray-800">
+                                                    Exam Details
+                                                    <span className="ml-2 text-xs font-normal text-gray-500">
+                                                        ({editingExam.subject || 'No subject'} · {editingExam.durationMinutes || 0} mins)
+                                                    </span>
+                                                </span>
+                                                <span className="text-xs font-semibold text-blue-600">
+                                                    {showEditMeta ? 'Hide ▲' : 'Edit ▼'}
+                                                </span>
                                             </button>
-                                        </div>
 
-                                        <div className="space-y-6 max-h-[40vh] overflow-y-auto pr-2">
-                                            {editQuestions.map((q, qIdx) => (
-                                                <div key={qIdx} className="p-4 border rounded-lg bg-gray-50 space-y-3 relative">
-                                                    <div className="flex justify-between items-center">
-                                                        <span className="font-bold text-gray-800 text-sm">Question {qIdx + 1}</span>
-                                                        <button onClick={() => handleDeleteQuestionFromEdit(qIdx)} className="text-red-500 hover:text-red-700 text-xs font-semibold cursor-pointer">
-                                                            Delete Question
-                                                        </button>
-                                                    </div>
-
-                                                    <div className="p-3 bg-blue-50/50 border border-blue-200 rounded-md space-y-2">
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <span className="text-xs font-bold text-blue-900">Extendable Reading Passage / Table</span>
-                                                            <label className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={q.isHTML || false}
-                                                                    onChange={(e) => handleUpdateQuestionField(qIdx, 'isHTML', e.target.checked)}
-                                                                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                                                                />
-                                                                <span>Render as HTML / Table</span>
-                                                            </label>
+                                            {showEditMeta && (
+                                                <div className="p-4 pt-2 border-t border-gray-100 space-y-3">
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                                        <div>
+                                                            <label className="block text-xs font-semibold text-gray-700 mb-1">Title</label>
+                                                            <input
+                                                                type="text"
+                                                                value={editingExam.title}
+                                                                onChange={(e) => setEditingExam({ ...editingExam, title: e.target.value })}
+                                                                className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                                                            />
                                                         </div>
-                                                        <input
-                                                            type="text"
-                                                            value={q.passageTitle || ''}
-                                                            onChange={(e) => handleUpdateQuestionField(qIdx, 'passageTitle', e.target.value)}
-                                                            placeholder="Passage Title (e.g., Passage 1, Cloze Test, Table 1)"
-                                                            className="w-full border border-gray-300 rounded p-1.5 text-xs bg-white focus:ring-1 focus:ring-blue-500 outline-none"
-                                                        />
-                                                        <textarea
-                                                            value={q.passage || ''}
-                                                            onChange={(e) => handleUpdateQuestionField(qIdx, 'passage', e.target.value)}
-                                                            rows="3"
-                                                            placeholder="Paste Passage text or HTML table code here..."
-                                                            className="w-full border border-gray-300 rounded p-1.5 text-xs bg-white font-mono focus:ring-1 focus:ring-blue-500 outline-none"
-                                                        ></textarea>
-                                                    </div>
-
-                                                    <textarea
-                                                        value={q.text}
-                                                        onChange={(e) => handleUpdateQuestionField(qIdx, 'text', e.target.value)}
-                                                        rows="2"
-                                                        className="w-full border border-gray-300 rounded p-2 text-xs focus:ring-1 focus:ring-blue-500 outline-none"
-                                                        placeholder="Question Stem Text..."
-                                                    ></textarea>
-
-                                                    <div className="space-y-3">
-                                                        <div className="flex items-center gap-3">
-                                                            <label className="text-xs font-semibold text-gray-700">Question Type:</label>
+                                                        <div>
+                                                            <label className="block text-xs font-semibold text-gray-700 mb-1">Exam Type</label>
                                                             <select
-                                                                value={q.type || 'mcq'}
-                                                                onChange={(e) => handleUpdateQuestionField(qIdx, 'type', e.target.value)}
-                                                                className="border rounded px-2 py-1 text-xs bg-white focus:ring-1 focus:ring-blue-500 outline-none"
+                                                                value={editingExam.type || 'default'}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value;
+                                                                    setEditingExam({
+                                                                        ...editingExam,
+                                                                        type: val,
+                                                                        subject: val === 'UAT' && !editingExam.subject ? 'UAT' : editingExam.subject
+                                                                    });
+                                                                }}
+                                                                className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
                                                             >
-                                                                <option value="mcq">Multiple Choice (MCQ)</option>
-                                                                <option value="true_false">True / False</option>
-                                                                <option value="fill_blank">Fill in the Blank</option>
-                                                                <option value="short_answer">Short Answer</option>
-                                                                <option value="matching">Matching Pairs</option>
+                                                                <option value="default">Default</option>
+                                                                <option value="UAT">UAT</option>
                                                             </select>
                                                         </div>
-
-                                                        {(q.type === 'mcq' || !q.type || q.type === 'true_false') && (
-                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                                {q.options.map((opt, optIdx) => (
-                                                                    <div key={opt.id} className="flex items-center gap-2 bg-white p-1.5 border rounded">
-                                                                        <span className="font-bold text-xs text-gray-600 w-4">{opt.id}.</span>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={opt.text}
-                                                                            onChange={(e) => handleUpdateOptionText(qIdx, optIdx, e.target.value)}
-                                                                            className="w-full text-xs border-none outline-none"
-                                                                        />
-                                                                    </div>
-                                                                ))}
-                                                            </div>
-                                                        )}
-
-                                                        {q.type === 'fill_blank' && (
-                                                            <div className="p-2 bg-white border rounded text-xs text-gray-600">
-                                                                <span>Expected Answer (use `|` for alternative synonyms):</span>
-                                                                <input
-                                                                    type="text"
-                                                                    value={q.correctAnswer || ''}
-                                                                    onChange={(e) => handleUpdateQuestionField(qIdx, 'correctAnswer', e.target.value)}
-                                                                    className="w-full mt-1 border rounded p-1 text-xs"
-                                                                    placeholder="e.g. photosynthesis | photo-synthesis"
-                                                                />
-                                                            </div>
-                                                        )}
-
-                                                        {q.type === 'short_answer' && (
-                                                            <div className="p-2 bg-white border rounded text-xs text-gray-600">
-                                                                <span>Reference Answer / Grading Key:</span>
-                                                                <textarea
-                                                                    value={q.correctAnswer || ''}
-                                                                    onChange={(e) => handleUpdateQuestionField(qIdx, 'correctAnswer', e.target.value)}
-                                                                    className="w-full mt-1 border rounded p-1 text-xs"
-                                                                    rows="2"
-                                                                    placeholder="Model answer..."
-                                                                />
-                                                            </div>
-                                                        )}
-
-                                                        {q.type === 'matching' && (
-                                                            <div className="p-2 bg-white border rounded text-xs space-y-2">
-                                                                <span className="font-bold text-gray-700">Matching Pairs:</span>
-                                                                {(q.pairs || []).map((pair, pIdx) => (
-                                                                    <div key={pair.id || pIdx} className="flex items-center gap-2">
-                                                                        <span className="font-semibold text-gray-600">{pair.id}.</span>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={pair.left}
-                                                                            onChange={(e) => {
-                                                                                const newPairs = [...(q.pairs || [])];
-                                                                                newPairs[pIdx].left = e.target.value;
-                                                                                handleUpdateQuestionField(qIdx, 'pairs', newPairs);
-                                                                            }}
-                                                                            className="border rounded p-1 text-xs flex-1"
-                                                                            placeholder="Left item"
-                                                                        />
-                                                                        <span>&lt;-&gt;</span>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={pair.right}
-                                                                            onChange={(e) => {
-                                                                                const newPairs = [...(q.pairs || [])];
-                                                                                newPairs[pIdx].right = e.target.value;
-                                                                                handleUpdateQuestionField(qIdx, 'pairs', newPairs);
-                                                                            }}
-                                                                            className="border rounded p-1 text-xs flex-1"
-                                                                            placeholder="Right option"
-                                                                        />
-                                                                    </div>
-                                                                ))}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        const newPairs = [...(q.pairs || []), { id: String((q.pairs || []).length + 1), left: '', right: '' }];
-                                                                        handleUpdateQuestionField(qIdx, 'pairs', newPairs);
-                                                                    }}
-                                                                    className="px-2 py-1 bg-blue-50 text-blue-700 font-bold rounded text-[11px] cursor-pointer"
-                                                                >
-                                                                    + Add Pair
-                                                                </button>
-                                                            </div>
-                                                        )}
+                                                        <div>
+                                                            <label className="block text-xs font-semibold text-gray-700 mb-1">
+                                                                Subject {editingExam.type === 'UAT' ? '(Auto: UAT)' : ''}
+                                                            </label>
+                                                            <input
+                                                                type="text"
+                                                                value={editingExam.type === 'UAT' ? (editingExam.subject || 'UAT') : editingExam.subject}
+                                                                onChange={(e) => setEditingExam({ ...editingExam, subject: e.target.value })}
+                                                                disabled={editingExam.type === 'UAT'}
+                                                                className={`w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none ${editingExam.type === 'UAT' ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : ''}`}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="block text-xs font-semibold text-gray-700 mb-1">Duration (Mins)</label>
+                                                            <input
+                                                                type="number"
+                                                                value={editingExam.durationMinutes}
+                                                                onChange={(e) => setEditingExam({ ...editingExam, durationMinutes: e.target.value })}
+                                                                className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                                                            />
+                                                        </div>
                                                     </div>
-
-                                                    <div className="flex items-center gap-3 pt-1">
-                                                        <label className="text-xs font-semibold text-gray-700">Correct Answer:</label>
-                                                        <select
-                                                            value={q.correctAnswer}
-                                                            onChange={(e) => handleUpdateQuestionField(qIdx, 'correctAnswer', e.target.value)}
-                                                            className="border rounded px-2 py-1 text-xs bg-white focus:ring-1 focus:ring-blue-500 outline-none"
-                                                        >
-                                                            {q.options.map(o => <option key={o.id} value={o.id}>{o.id}</option>)}
-                                                        </select>
-                                                    </div>
-
                                                     <div>
-                                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Explanation:</label>
+                                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Description</label>
                                                         <textarea
-                                                            value={q.explanation || ''}
-                                                            onChange={(e) => handleUpdateQuestionField(qIdx, 'explanation', e.target.value)}
+                                                            value={editingExam.description || ''}
+                                                            onChange={(e) => setEditingExam({ ...editingExam, description: e.target.value })}
                                                             rows="2"
-                                                            className="w-full border border-gray-300 rounded p-2 text-xs focus:ring-1 focus:ring-blue-500 outline-none"
-                                                            placeholder="Explanation for the correct answer..."
+                                                            className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
                                                         ></textarea>
                                                     </div>
                                                 </div>
-                                            ))}
+                                            )}
+                                        </div>
+
+                                        {/* Questions Toolbar + Quick Jump Strip */}
+                                        <div className="bg-white border border-gray-200 rounded-lg p-3 space-y-2.5">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setEditFilterMode('all')}
+                                                        className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${editFilterMode === 'all' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+                                                    >
+                                                        All ({editQuestions.length})
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setEditFilterMode('with_image')}
+                                                        className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${editFilterMode === 'with_image' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+                                                    >
+                                                        📷 With Images ({imageCount})
+                                                    </button>
+                                                </div>
+
+                                                <div className="flex items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setExpandedEditQIdx(expandedEditQIdx === 'all' ? null : 'all')}
+                                                        className="px-2.5 py-1 border border-gray-300 rounded-md text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                                                    >
+                                                        {expandedEditQIdx === 'all' ? 'Collapse All' : 'Expand All'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleAddQuestionToEdit}
+                                                        className="px-3 py-1 bg-green-600 hover:bg-green-700 text-white text-xs font-bold rounded-md cursor-pointer"
+                                                    >
+                                                        + Add Question
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {visibleQuestions.length > 0 && (
+                                                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-gray-100 max-h-24 overflow-y-auto">
+                                                    {visibleQuestions.map(({ q, qIdx }) => {
+                                                        const isActive = expandedEditQIdx === 'all' || expandedEditQIdx === qIdx;
+                                                        return (
+                                                            <button
+                                                                key={qIdx}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setExpandedEditQIdx(qIdx);
+                                                                    setTimeout(() => {
+                                                                        const el = document.getElementById(`edit-q-card-${qIdx}`);
+                                                                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                                                    }, 30);
+                                                                }}
+                                                                className={`px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer transition-colors ${isActive
+                                                                    ? 'bg-blue-600 text-white border-blue-600'
+                                                                    : q.image
+                                                                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                                                                        : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                                                                    }`}
+                                                                title={q.image ? `Question ${qIdx + 1} (has image)` : `Question ${qIdx + 1}`}
+                                                            >
+                                                                {qIdx + 1}{q.image ? ' 📷' : ''}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* Question Cards */}
+                                        {visibleQuestions.length === 0 ? (
+                                            <div className="text-center py-8 bg-white border border-dashed border-gray-300 rounded-lg text-sm text-gray-500">
+                                                No questions match this filter.
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-3">
+                                                {visibleQuestions.map(({ q, qIdx }) => {
+                                                    const isOpen = expandedEditQIdx === 'all' || expandedEditQIdx === qIdx;
+                                                    const qType = q.type || 'mcq';
+                                                    const hasPassage = Boolean(q.passage || q.passageTitle);
+
+                                                    return (
+                                                        <div
+                                                            key={qIdx}
+                                                            id={`edit-q-card-${qIdx}`}
+                                                            className={`bg-white border rounded-lg transition-shadow ${isOpen ? 'border-blue-300 shadow-sm' : 'border-gray-200 hover:border-gray-300'}`}
+                                                        >
+                                                            {/* Card Header */}
+                                                            <div
+                                                                onClick={() => setExpandedEditQIdx(isOpen && expandedEditQIdx !== 'all' ? null : qIdx)}
+                                                                className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none"
+                                                            >
+                                                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                                                    <span className="px-2 py-0.5 bg-gray-900 text-white text-xs font-bold rounded shrink-0">
+                                                                        Q{qIdx + 1}
+                                                                    </span>
+                                                                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 shrink-0">
+                                                                        {qType.replace('_', ' ')}
+                                                                    </span>
+                                                                    {q.image && (
+                                                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                                                                            📷 Image
+                                                                        </span>
+                                                                    )}
+                                                                    <span className="text-xs text-gray-600 truncate">
+                                                                        {(q.text || 'Untitled question').replace(/<[^>]+>/g, '')}
+                                                                    </span>
+                                                                </div>
+
+                                                                <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleDuplicateQuestionInEdit(qIdx)}
+                                                                        className="text-xs font-semibold text-gray-500 hover:text-blue-600 cursor-pointer"
+                                                                        title="Duplicate question"
+                                                                    >
+                                                                        Copy
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleDeleteQuestionFromEdit(qIdx)}
+                                                                        className="text-xs font-semibold text-red-500 hover:text-red-700 cursor-pointer"
+                                                                        title="Delete question"
+                                                                    >
+                                                                        Delete
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setExpandedEditQIdx(isOpen && expandedEditQIdx !== 'all' ? null : qIdx)}
+                                                                        className="text-xs font-bold text-blue-600 ml-1 cursor-pointer"
+                                                                    >
+                                                                        {isOpen ? '▲' : '▼'}
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Card Body */}
+                                                            {isOpen && (
+                                                                <div className="p-4 pt-3 border-t border-gray-100 space-y-4">
+                                                                    {/* Question Text */}
+                                                                    <div>
+                                                                        <label className="block text-xs font-bold text-gray-700 mb-1">Question Text</label>
+                                                                        <textarea
+                                                                            value={q.text}
+                                                                            onChange={(e) => handleUpdateQuestionField(qIdx, 'text', e.target.value)}
+                                                                            rows="3"
+                                                                            className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                                                                            placeholder="Enter question stem text..."
+                                                                        ></textarea>
+                                                                    </div>
+
+                                                                    {/* Question Image Upload / Replace / Remove */}
+                                                                    <div className="p-3 bg-indigo-50/40 border border-indigo-200 rounded-md">
+                                                                        <ImageUploadZone
+                                                                            label="Question Image / Diagram"
+                                                                            currentImage={q.image || ''}
+                                                                            onUploadSuccess={(url) => handleUpdateQuestionField(qIdx, 'image', url)}
+                                                                        />
+                                                                    </div>
+
+                                                                    {/* Question Type & Options / Answers */}
+                                                                    <div className="space-y-3">
+                                                                        <div className="flex flex-wrap items-center gap-3">
+                                                                            <label className="text-xs font-bold text-gray-700">Question Type:</label>
+                                                                            <select
+                                                                                value={qType}
+                                                                                onChange={(e) => handleUpdateQuestionField(qIdx, 'type', e.target.value)}
+                                                                                className="border border-gray-300 rounded-md px-2.5 py-1.5 text-xs bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                                                            >
+                                                                                <option value="mcq">Multiple Choice (MCQ)</option>
+                                                                                <option value="true_false">True / False</option>
+                                                                                <option value="fill_blank">Fill in the Blank</option>
+                                                                                <option value="short_answer">Short Answer</option>
+                                                                                <option value="matching">Matching Pairs</option>
+                                                                            </select>
+                                                                        </div>
+
+                                                                        {(qType === 'mcq' || qType === 'true_false') && (
+                                                                            <div className="space-y-2">
+                                                                                <p className="text-[11px] text-gray-500">
+                                                                                    Click a letter badge to mark the <strong>correct answer</strong>.
+                                                                                </p>
+                                                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                                                    {(q.options || []).map((opt, optIdx) => {
+                                                                                        const isCorrect = q.correctAnswer === opt.id;
+                                                                                        return (
+                                                                                            <div
+                                                                                                key={opt.id}
+                                                                                                className={`flex items-center gap-2 p-2 border rounded-md transition-colors ${isCorrect ? 'bg-green-50 border-green-400' : 'bg-white border-gray-200'}`}
+                                                                                            >
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    onClick={() => handleUpdateQuestionField(qIdx, 'correctAnswer', opt.id)}
+                                                                                                    title="Mark as correct answer"
+                                                                                                    className={`w-7 h-7 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${isCorrect ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-green-100 hover:text-green-700'}`}
+                                                                                                >
+                                                                                                    {opt.id}
+                                                                                                </button>
+                                                                                                <input
+                                                                                                    type="text"
+                                                                                                    value={opt.text}
+                                                                                                    onChange={(e) => handleUpdateOptionText(qIdx, optIdx, e.target.value)}
+                                                                                                    className="w-full text-xs bg-transparent border-none outline-none"
+                                                                                                    placeholder={`Option ${opt.id}`}
+                                                                                                />
+                                                                                                {qType === 'mcq' && (q.options || []).length > 2 && (
+                                                                                                    <button
+                                                                                                        type="button"
+                                                                                                        onClick={() => handleRemoveOptionFromEdit(qIdx, optIdx)}
+                                                                                                        className="text-gray-400 hover:text-red-500 text-xs px-1 cursor-pointer"
+                                                                                                        title="Remove option"
+                                                                                                    >
+                                                                                                        ✕
+                                                                                                    </button>
+                                                                                                )}
+                                                                                            </div>
+                                                                                        );
+                                                                                    })}
+                                                                                </div>
+                                                                                {qType === 'mcq' && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => handleAddOptionToEdit(qIdx)}
+                                                                                        className="text-xs font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
+                                                                                    >
+                                                                                        + Add Option
+                                                                                    </button>
+                                                                                )}
+                                                                            </div>
+                                                                        )}
+
+                                                                        {qType === 'fill_blank' && (
+                                                                            <div className="p-3 bg-gray-50 border rounded-md text-xs text-gray-700">
+                                                                                <span className="font-bold">Expected Answer (use <code>|</code> for alternative synonyms):</span>
+                                                                                <input
+                                                                                    type="text"
+                                                                                    value={q.correctAnswer || ''}
+                                                                                    onChange={(e) => handleUpdateQuestionField(qIdx, 'correctAnswer', e.target.value)}
+                                                                                    className="w-full mt-1.5 border border-gray-300 rounded p-2 text-xs bg-white"
+                                                                                    placeholder="e.g. photosynthesis | photo-synthesis"
+                                                                                />
+                                                                            </div>
+                                                                        )}
+
+                                                                        {qType === 'short_answer' && (
+                                                                            <div className="p-3 bg-gray-50 border rounded-md text-xs text-gray-700">
+                                                                                <span className="font-bold">Reference Answer / Grading Key:</span>
+                                                                                <textarea
+                                                                                    value={q.correctAnswer || ''}
+                                                                                    onChange={(e) => handleUpdateQuestionField(qIdx, 'correctAnswer', e.target.value)}
+                                                                                    className="w-full mt-1.5 border border-gray-300 rounded p-2 text-xs bg-white"
+                                                                                    rows="2"
+                                                                                    placeholder="Model answer..."
+                                                                                />
+                                                                            </div>
+                                                                        )}
+
+                                                                        {qType === 'matching' && (
+                                                                            <div className="p-3 bg-gray-50 border rounded-md text-xs space-y-2">
+                                                                                <span className="font-bold text-gray-700">Matching Pairs:</span>
+                                                                                {(q.pairs || []).map((pair, pIdx) => (
+                                                                                    <div key={pair.id || pIdx} className="flex items-center gap-2">
+                                                                                        <span className="font-semibold text-gray-600">{pair.id}.</span>
+                                                                                        <input
+                                                                                            type="text"
+                                                                                            value={pair.left}
+                                                                                            onChange={(e) => {
+                                                                                                const newPairs = (q.pairs || []).map((p, i) => i === pIdx ? { ...p, left: e.target.value } : p);
+                                                                                                handleUpdateQuestionField(qIdx, 'pairs', newPairs);
+                                                                                            }}
+                                                                                            className="border border-gray-300 rounded p-1.5 text-xs flex-1 bg-white"
+                                                                                            placeholder="Left item"
+                                                                                        />
+                                                                                        <span>&lt;-&gt;</span>
+                                                                                        <input
+                                                                                            type="text"
+                                                                                            value={pair.right}
+                                                                                            onChange={(e) => {
+                                                                                                const newPairs = (q.pairs || []).map((p, i) => i === pIdx ? { ...p, right: e.target.value } : p);
+                                                                                                handleUpdateQuestionField(qIdx, 'pairs', newPairs);
+                                                                                            }}
+                                                                                            className="border border-gray-300 rounded p-1.5 text-xs flex-1 bg-white"
+                                                                                            placeholder="Right option"
+                                                                                        />
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => {
+                                                                                                const newPairs = (q.pairs || [])
+                                                                                                    .filter((_, i) => i !== pIdx)
+                                                                                                    .map((p, i) => ({ ...p, id: String(i + 1) }));
+                                                                                                handleUpdateQuestionField(qIdx, 'pairs', newPairs);
+                                                                                            }}
+                                                                                            className="text-red-500 hover:text-red-700 text-xs px-1 cursor-pointer"
+                                                                                        >
+                                                                                            ✕
+                                                                                        </button>
+                                                                                    </div>
+                                                                                ))}
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => {
+                                                                                        const newPairs = [...(q.pairs || []), { id: String((q.pairs || []).length + 1), left: '', right: '' }];
+                                                                                        handleUpdateQuestionField(qIdx, 'pairs', newPairs);
+                                                                                    }}
+                                                                                    className="px-2.5 py-1 bg-blue-50 text-blue-700 font-bold rounded text-[11px] cursor-pointer"
+                                                                                >
+                                                                                    + Add Pair
+                                                                                </button>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+
+                                                                    {/* Optional Passage / HTML Table */}
+                                                                    <details open={hasPassage} className="bg-blue-50/40 border border-blue-200 rounded-md">
+                                                                        <summary className="px-3 py-2 text-xs font-bold text-blue-900 cursor-pointer select-none">
+                                                                            Reading Passage / HTML Table {hasPassage ? '(added)' : '(optional)'}
+                                                                        </summary>
+                                                                        <div className="p-3 pt-1 space-y-2">
+                                                                            <label className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    checked={q.isHTML || false}
+                                                                                    onChange={(e) => handleUpdateQuestionField(qIdx, 'isHTML', e.target.checked)}
+                                                                                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                                                />
+                                                                                <span>Render as HTML / Table</span>
+                                                                            </label>
+                                                                            <input
+                                                                                type="text"
+                                                                                value={q.passageTitle || ''}
+                                                                                onChange={(e) => handleUpdateQuestionField(qIdx, 'passageTitle', e.target.value)}
+                                                                                placeholder="Passage Title (e.g., Passage 1, Cloze Test, Table 1)"
+                                                                                className="w-full border border-gray-300 rounded p-1.5 text-xs bg-white focus:ring-1 focus:ring-blue-500 outline-none"
+                                                                            />
+                                                                            <textarea
+                                                                                value={q.passage || ''}
+                                                                                onChange={(e) => handleUpdateQuestionField(qIdx, 'passage', e.target.value)}
+                                                                                rows="3"
+                                                                                placeholder="Paste Passage text or HTML table code here..."
+                                                                                className="w-full border border-gray-300 rounded p-1.5 text-xs bg-white font-mono focus:ring-1 focus:ring-blue-500 outline-none"
+                                                                            ></textarea>
+                                                                        </div>
+                                                                    </details>
+
+                                                                    {/* Explanation */}
+                                                                    <div>
+                                                                        <label className="block text-xs font-bold text-gray-700 mb-1">Explanation</label>
+                                                                        <textarea
+                                                                            value={q.explanation || ''}
+                                                                            onChange={(e) => handleUpdateQuestionField(qIdx, 'explanation', e.target.value)}
+                                                                            rows="2"
+                                                                            className="w-full border border-gray-300 rounded-md p-2 text-xs focus:ring-1 focus:ring-blue-500 outline-none"
+                                                                            placeholder="Explanation for the correct answer..."
+                                                                        ></textarea>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Sticky Footer */}
+                                    <div className="px-5 py-3 border-t bg-gray-50 flex justify-between items-center gap-3 shrink-0">
+                                        <span className="text-xs text-gray-500 hidden sm:inline">
+                                            Changes save to {editingExam.collectionSource === 'userExams' ? 'personal exams' : 'universal exams'}.
+                                        </span>
+                                        <div className="flex items-center gap-2 ml-auto">
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditingExam(null)}
+                                                className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 text-sm font-medium hover:bg-gray-100 cursor-pointer"
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleSaveEditedExam}
+                                                disabled={isUpdatingExam}
+                                                className={`px-5 py-2 text-white text-sm font-bold rounded-md shadow transition-colors cursor-pointer ${isUpdatingExam ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}
+                                            >
+                                                {isUpdatingExam ? 'Saving...' : 'Save Changes'}
+                                            </button>
                                         </div>
                                     </div>
                                 </div>
-
-                                <div className="p-4 border-t bg-gray-50 flex justify-end gap-3">
-                                    <button onClick={() => setEditingExam(null)} className="px-4 py-2 border rounded-md text-gray-700 text-sm font-medium hover:bg-gray-100 cursor-pointer">Cancel</button>
-                                    <button
-                                        onClick={handleSaveEditedExam}
-                                        disabled={isUpdatingExam}
-                                        className={`px-5 py-2 text-white text-sm font-bold rounded-md shadow transition-colors cursor-pointer ${isUpdatingExam ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}
-                                    >
-                                        {isUpdatingExam ? 'Saving...' : 'Save Changes'}
-                                    </button>
-                                </div>
                             </div>
-                        </div>
-                    )}
+                        );
+                    })()}
 
                     </>
                     )}
@@ -5325,7 +5665,7 @@ const handleSelectExam = (exam, chosenMode = 'after_finishing') => {
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 transition-opacity">
                     <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
                         <h3 className="text-lg font-bold text-gray-900 mb-2">Save Progress & Leave?</h3>
-                        <p className="text-gray-600 text-sm mb-6">Are you sure you want to return to the dashboard? Your current progress will be saved so you can continue later without recording a 0% attempt.</p>
+                        <p className="text-gray-600 text-sm mb-6">Are you sure you want to return to the dashboard? Your current progress will be saved so you can continue later.</p>
                         <div className="flex justify-end gap-3">
                             <button onClick={() => setShowExitConfirmModal(false)} className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md font-medium cursor-pointer">Stay on Exam</button>
                             <button onClick={handleConfirmExitAndSubmit} className="px-4 py-2 text-white bg-blue-600 hover:bg-blue-700 rounded-md font-medium cursor-pointer">Yes, Save & Leave</button>
